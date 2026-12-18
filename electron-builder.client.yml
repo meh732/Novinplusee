@@ -1,0 +1,52 @@
+appId: ir.hesabdarimeh.client
+productName: Hesabdari-Meh-Client
+copyright: Copyright © 2026 Hesabdari Meh
+directories:
+  output: release/client
+extraMetadata:
+  main: electron-client-main.cjs
+files:
+  - electron-client-main.cjs
+  - electron-client-preload.cjs
+  - electron-client-connect.html
+  - public/icon.png
+  - public/icon.svg
+  - src-tauri/icons/icon.ico
+  - src-tauri/icons/128x128.png
+  - package.json
+  # Strictly exclude embedded PostgreSQL, Express server, and backend dependencies
+  - "!dist/**/*"
+  - "!src/**/*"
+  - "!src-tauri/target/**/*"
+  - "!windows_setup/**/*"
+  - "!release/**/*"
+  - "!data/**/*"
+  - "!server.*"
+  - "!postgres-engine.cjs"
+  - "!accounting-server-core.*"
+  - "!default-accounts.cjs"
+  - "!electron-main.cjs"
+  - "!electron-preload.cjs"
+  - "!node_modules/**/*"
+asar: true
+win:
+  icon: src-tauri/icons/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Hesabdari Meh Client
+linux:
+  icon: src-tauri/icons/128x128.png
+  category: Office
+  target:
+    - AppImage
+    - deb

@@ -1,0 +1,28 @@
+[package]
+name = "hesabdari-meh"
+version = "1.0.0"
+description = "نرم افزار حسابداری مه - نسخه ویندوز مبتنی بر توری (Tauri)"
+authors = ["Meh Accounting Team"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "hesabdari_meh_lib"
+crate-type = ["rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

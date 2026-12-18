@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "CompanyWorkspace": {
+      "title": "CompanyWorkspace",
+      "description": "Metadata for a company accounting workspace backed up optionally to Firebase Cloud.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the company owner."
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Display name of the company."
+        },
+        "financialYear": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Active Shamsi financial year."
+        },
+        "dbEngine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Local PostgreSQL engine mode (postgresql-embedded or postgresql-external)."
+        },
+        "dbVersion": {
+          "type": "integer",
+          "description": "Latest PostgreSQL synchronized sequence version."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "archived"],
+          "description": "Workspace lifecycle state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerUid", "companyName", "financialYear", "dbEngine", "dbVersion", "status", "createdAt", "updatedAt"]
+    },
+    "CloudBackupSnapshot": {
+      "title": "CloudBackupSnapshot",
+      "description": "Point-in-time PostgreSQL accounting snapshot mirrored optionally to Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "shamsiDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "dbVersion": {
+          "type": "integer"
+        },
+        "counts": {
+          "type": "object",
+          "description": "Summary entity counts map."
+        },
+        "data": {
+          "type": "object",
+          "description": "Structured map containing settings and summary financial entities."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "ownerUid", "companyName", "shamsiDate", "dbVersion", "counts", "data", "createdAt"]
+    },
+    "BotBackupLog": {
+      "title": "BotBackupLog",
+      "description": "Immutable Telegram/Bale backup dispatch audit entry.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["telegram", "bale"]
+        },
+        "targetChatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["success", "failed"]
+        },
+        "triggerSource": {
+          "type": "string",
+          "enum": ["manual", "scheduler", "server_scheduler"]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "dbVersion": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["workspaceId", "ownerUid", "platform", "targetChatId", "status", "triggerSource", "message", "dbVersion", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Isolated private user profile holding optional PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "defaultWorkspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "defaultWorkspaceId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": {
+        "$ref": "#/entities/CompanyWorkspace"
+      },
+      "description": "Company workspaces owned by verified users."
+    },
+    "/workspaces/{workspaceId}/snapshots/{snapshotId}": {
+      "schema": {
+        "$ref": "#/entities/CloudBackupSnapshot"
+      },
+      "description": "Immutable cloud backup snapshots scoped under parent workspace."
+    },
+    "/workspaces/{workspaceId}/botLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/BotBackupLog"
+      },
+      "description": "Immutable Telegram/Bale backup audit logs scoped under parent workspace."
+    },
+    "/users/{userId}/private/profile": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Isolated private user profile PII accessible only to the authenticated owner."
+    }
+  }
+}

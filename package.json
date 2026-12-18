@@ -1,0 +1,132 @@
+{
+  "name": "hesabdari-meh",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx server.ts",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --external:@electric-sql/pglite --external:pg --sourcemap --outfile=dist/server.cjs",
+    "start": "node dist/server.cjs",
+    "preview": "vite preview",
+    "clean": "node -e \"const fs=require('fs'); ['dist','dist-server','release','src-tauri/target'].forEach(d=>{if(fs.existsSync(d))fs.rmSync(d,{recursive:true,force:true})})\"",
+    "clean:tauri": "node -e \"const fs=require('fs'); if(fs.existsSync('src-tauri/target'))fs.rmSync('src-tauri/target',{recursive:true,force:true})\"",
+    "lint": "tsc --noEmit",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "build:tauri-client": "tauri build",
+    "package:windows": "tauri build",
+    "build:windows": "tauri build",
+    "dist:client": "tauri build",
+    "dist:tauri": "tauri build",
+    "package:client": "tauri build",
+    "electron:dev": "vite build && electron electron-main.cjs",
+    "electron:client:dev": "electron electron-client-main.cjs",
+    "build:electron-server": "npm run build && electron-builder --config electron-builder.server.yml",
+    "build:electron-server:win": "npm run build && electron-builder --config electron-builder.server.yml --win",
+    "build:electron-server:linux": "npm run build && electron-builder --config electron-builder.server.yml --linux",
+    "build:electron-client": "electron-builder --config electron-builder.client.yml",
+    "build:electron-client:win": "electron-builder --config electron-builder.client.yml --win",
+    "build:electron-client:linux": "electron-builder --config electron-builder.client.yml --linux",
+    "package:electron": "npm run build:electron-server:win",
+    "package:electron-server": "npm run build:electron-server:win",
+    "package:electron-client": "npm run build:electron-client:win",
+    "dist:electron": "npm run build:electron-server",
+    "dist:server": "vite build && esbuild server.cjs --bundle --platform=node --target=node18 --external:@electric-sql/pglite --external:pg --outfile=windows_setup/server.bundle.js && esbuild server.cjs --bundle --platform=node --target=node18 --external:@electric-sql/pglite --external:pg --outfile=dist-server/server.cjs && node windows_setup/package_windows_bundle.js",
+    "dist:all": "npm run build:tauri-client && npm run build:electron-client:win && npm run build:electron-server:win",
+    "package:server": "vite build && esbuild server.cjs --bundle --platform=node --target=node18 --external:@electric-sql/pglite --external:pg --outfile=windows_setup/server.bundle.js && esbuild server.cjs --bundle --platform=node --target=node18 --external:@electric-sql/pglite --external:pg --outfile=dist-server/server.cjs && node windows_setup/package_windows_bundle.js",
+    "package:all": "npm run build:tauri-client && npm run build:electron-client:win && npm run build:electron-server:win"
+  },
+  "pkg": {
+    "assets": [
+      "dist/**/*"
+    ]
+  },
+  "build": {
+    "appId": "ir.hesabdarimeh.app",
+    "productName": "Hesabdari-Meh-Server",
+    "copyright": "Copyright © 2026 Hesabdari Meh",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "public/**/*",
+      "electron-main.cjs",
+      "electron-preload.cjs",
+      "server.cjs",
+      "postgres-engine.cjs",
+      "accounting-server-core.cjs",
+      "default-accounts.cjs",
+      "assets/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/@electric-sql/pglite/**/*",
+      "node_modules/pg/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "سرور حسابداری مَه"
+    }
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.1.14",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-react": "^5.0.4",
+    "archiver": "^8.0.0",
+    "dotenv": "^17.2.3",
+    "eslint": "^10.17.0",
+    "express": "^4.21.2",
+    "firebase": "^13.5.1",
+    "jsqr": "^1.4.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^6.2.3",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/cli": "^2.11.4",
+    "@types/archiver": "^8.0.0",
+    "@types/express": "^4.17.21",
+    "@types/jszip": "^3.4.1",
+    "@types/node": "^22.14.0",
+    "@yao-pkg/pkg": "^6.22.0",
+    "autoprefixer": "^10.4.21",
+    "electron": "^43.4.1",
+    "electron-builder": "^26.15.3",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.1.14",
+    "tsx": "^4.21.0",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.3"
+  }
+}

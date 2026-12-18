@@ -1,0 +1,225 @@
+<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>اتصال به سرور مرکزی — حسابداری مَه</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Vazirmatn, Tahoma, "Segoe UI", sans-serif;
+      background: #F7F7F5;
+      color: #171717;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: #FFFFFF;
+      border: 1px solid #E5E5DF;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
+    }
+    .header {
+      background: #FBFBF9;
+      border-bottom: 1px solid #EFEFEA;
+      padding: 22px 24px 18px;
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #ECF5F3;
+      color: #0F5C52;
+      border: 1px solid #C6E2DC;
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0; font-size: 17px; font-weight: 800; color: #171717; }
+    .sub { margin: 6px 0 0; font-size: 12px; color: #5C5C57; line-height: 1.6; }
+    .body { padding: 20px 24px 24px; }
+    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 6px; color: #171717; }
+    input[type="text"] {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid #D4D4CC;
+      border-radius: 12px;
+      background: #FBFBF9;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 13px;
+      direction: ltr;
+      text-align: left;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: #0F5C52; background: #FFFFFF; }
+    .hint { font-size: 11px; color: #8A8A82; margin-top: 6px; line-height: 1.5; }
+    .checkbox-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin-top: 14px;
+      padding: 10px 12px;
+      background: #FBFBF9;
+      border: 1px solid #EFEFEA;
+      border-radius: 10px;
+      font-size: 11px;
+      color: #5C5C57;
+      cursor: pointer;
+    }
+    .checkbox-row input { margin-top: 2px; accent-color: #0F5C52; }
+    .status {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+      line-height: 1.6;
+    }
+    .status.ok { display: block; background: #ECF5F3; border: 1px solid #C6E2DC; color: #0F5C52; }
+    .status.err { display: block; background: #FEF2F2; border: 1px solid #FECACA; color: #B91C1C; }
+    .actions { display: flex; gap: 8px; margin-top: 16px; }
+    button {
+      flex: 1;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: #0F5C52; color: #FFFFFF; border: 1px solid #0F5C52; }
+    .btn-secondary { background: #FFFFFF; color: #171717; border: 1px solid #D4D4CC; flex: 0.65; }
+    .recent { margin-top: 16px; border-top: 1px solid #EFEFEA; padding-top: 12px; }
+    .recent-title { font-size: 11px; color: #8A8A82; margin-bottom: 6px; font-weight: 700; }
+    .recent-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .recent-chip {
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: #F7F7F5;
+      border: 1px solid #E5E5DF;
+      font-family: monospace;
+      font-size: 11px;
+      color: #2E2E2B;
+      cursor: pointer;
+      direction: ltr;
+    }
+    .recent-chip:hover { border-color: #0F5C52; color: #0F5C52; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="badge">نسخه سبک کلاینت (بدون دیتابیس محلی)</div>
+      <h1>اتصال به سرور مرکزی حسابداری مَه</h1>
+      <p class="sub">آدرس سرور مرکزی لینوکس یا کامپیوتر سرور شبکه را وارد کنید تا مستقیم به سامانه متصل شوید.</p>
+    </div>
+
+    <div class="body">
+      <label for="serverUrl">آدرس سرور مرکزی (دامنه یا IP شبکه)</label>
+      <input id="serverUrl" type="text" placeholder="https://acc.example.ir  یا  http://192.168.1.10:3000" />
+      <div class="hint">مثال سرور شبکه داخلی: <code dir="ltr">http://192.168.1.10:3000</code> — مثال دامنه: <code dir="ltr">https://acc.company.ir</code></div>
+
+      <label class="checkbox-row">
+        <input id="trustOfflineCert" type="checkbox" />
+        <span>پذیرش گواهی SSL آفلاین / نت ملی برای همین سرور (مناسب سرورهای ایران با گواهی ۱۰ ساله داخلی)</span>
+      </label>
+
+      <div id="statusBox" class="status"></div>
+
+      <div class="actions">
+        <button id="testBtn" type="button" class="btn-secondary">تست اتصال</button>
+        <button id="connectBtn" type="button" class="btn-primary">اتصال و ورود به سامانه</button>
+      </div>
+
+      <div id="recentWrap" class="recent" style="display:none;">
+        <div class="recent-title">سرورهای اخیر:</div>
+        <div id="recentList" class="recent-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const input = document.getElementById('serverUrl');
+    const trustChk = document.getElementById('trustOfflineCert');
+    const statusBox = document.getElementById('statusBox');
+    const testBtn = document.getElementById('testBtn');
+    const connectBtn = document.getElementById('connectBtn');
+    const recentWrap = document.getElementById('recentWrap');
+    const recentList = document.getElementById('recentList');
+
+    function showStatus(ok, text) {
+      statusBox.className = 'status ' + (ok ? 'ok' : 'err');
+      statusBox.textContent = text;
+    }
+
+    async function init() {
+      if (!window.electronClientAPI) return;
+      const cfg = await window.electronClientAPI.getConfig();
+      if (cfg.serverUrl) input.value = cfg.serverUrl;
+      trustChk.checked = Boolean(cfg.trustOfflineCert);
+      if (Array.isArray(cfg.recentUrls) && cfg.recentUrls.length > 0) {
+        recentWrap.style.display = 'block';
+        recentList.innerHTML = '';
+        cfg.recentUrls.forEach((u) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'recent-chip';
+          btn.textContent = u;
+          btn.onclick = () => { input.value = u; };
+          recentList.appendChild(btn);
+        });
+      }
+    }
+
+    testBtn.addEventListener('click', async () => {
+      const url = input.value.trim();
+      if (!url) { showStatus(false, 'لطفاً آدرس سرور مرکزی را وارد کنید.'); return; }
+      testBtn.disabled = true;
+      showStatus(true, 'در حال بررسی ارتباط با سرور...');
+      const res = await window.electronClientAPI.testConnection(url, trustChk.checked);
+      testBtn.disabled = false;
+      if (res.ok) {
+        input.value = res.normalizedUrl || url;
+        showStatus(true, 'اتصال به سرور مرکزی با موفقیت برقرار شد! آماده ورود هستید.');
+      } else {
+        showStatus(false, res.error || 'خطا در اتصال به سرور.');
+      }
+    });
+
+    connectBtn.addEventListener('click', async () => {
+      const url = input.value.trim();
+      if (!url) { showStatus(false, 'لطفاً آدرس سرور مرکزی را وارد کنید.'); return; }
+      connectBtn.disabled = true;
+      testBtn.disabled = true;
+      showStatus(true, 'در حال تست و اتصال به سرور مرکزی...');
+      const res = await window.electronClientAPI.testConnection(url, trustChk.checked);
+      if (!res.ok) {
+        connectBtn.disabled = false;
+        testBtn.disabled = false;
+        showStatus(false, res.error || 'سرور در دسترس نیست. آدرس یا شبکه را بررسی کنید.');
+        return;
+      }
+      try {
+        await window.electronClientAPI.saveAndConnect(res.normalizedUrl || url, trustChk.checked);
+      } catch (e) {
+        connectBtn.disabled = false;
+        testBtn.disabled = false;
+        showStatus(false, e && e.message ? e.message : 'خطا در ذخیره آدرس سرور.');
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

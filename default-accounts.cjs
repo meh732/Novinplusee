@@ -1,0 +1,191 @@
+/**
+ * Standard Iranian Chart of Accounts & Default Settings (CommonJS shared seed)
+ * Shared across Electron Server, standalone Windows server, Linux server.js, and server.ts
+ */
+
+const defaultCompanySettings = {
+  companyName: 'حسابداری مه',
+  financialYear: '',
+  tagline: 'سامانه یکپارچه و استاندارد مالی و بازرگانی',
+  economicCode: '',
+  nationalCode: '',
+  registrationNumber: '',
+  phone: '',
+  mobile: '',
+  address: '',
+  postalCode: '',
+  currency: 'تومان',
+  enableTax: true,
+  taxRate: 10,
+  defaultTaxRate: 10,
+  invoiceHeaderNote: 'فروش کالا و ارائه خدمات با رعایت کلیه استانداردهای مالی',
+  invoiceFooterNote: 'از اعتماد و همکاری شما سپاسگزاریم.',
+  autoGenerateVouchers: true,
+  autoBackupOnClose: true,
+  botBackup: {
+    enabled: false,
+    intervalHours: 6,
+    telegramEnabled: false,
+    telegramBotToken: '',
+    telegramAdminChatIds: '',
+    baleEnabled: false,
+    baleBotToken: '',
+    baleAdminChatIds: '',
+  },
+};
+
+const defaultFinancialYears = [
+  {
+    year: '1404',
+    title: 'سال مالی ۱۴۰۴ (جاری)',
+    startDate: '1404/01/01',
+    endDate: '1404/12/29',
+    isClosed: false,
+    notes: 'سال مالی جاری سامانه',
+  },
+];
+
+const defaultChartOfAccounts = [
+  // ۱. دارایی‌های جاری
+  { id: 'acc-1', code: '1', title: 'دارایی‌های جاری', level: 'group', nature: 'debit', isSystem: true },
+  { id: 'acc-101', code: '101', parentCode: '1', title: 'موجودی نقد و بانک', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-10101', code: '10101', parentCode: '101', title: 'صندوق‌ها', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10102', code: '10102', parentCode: '101', title: 'حساب‌های بانکی ریالی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10103', code: '10103', parentCode: '101', title: 'تنخواه‌گردان‌ها', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10104', code: '10104', parentCode: '101', title: 'دستگاه‌های کارتخوان (POS)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10105', code: '10105', parentCode: '101', title: 'وجوه در راه', level: 'moein', nature: 'debit', isSystem: true },
+
+  { id: 'acc-102', code: '102', parentCode: '1', title: 'اسناد دریافتنی تجاری', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-10201', code: '10201', parentCode: '102', title: 'چک‌های دریافتی نزد صندوق', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10202', code: '10202', parentCode: '102', title: 'اسناد دریافتنی در جریان وصول', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10203', code: '10203', parentCode: '102', title: 'اسناد دریافتنی واخواست‌شده (برگشتی)', level: 'moein', nature: 'debit', isSystem: true },
+
+  { id: 'acc-103', code: '103', parentCode: '1', title: 'حساب‌های دریافتنی تجاری و غیرتجاری', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-10301', code: '10301', parentCode: '103', title: 'مشتریان تجاری داخلی (بدهکاران)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10302', code: '10302', parentCode: '103', title: 'سایر حساب‌های دریافتنی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10303', code: '10303', parentCode: '103', title: 'ذخیره مطالبات مشکوک‌الوصول (کاهنده)', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-10304', code: '10304', parentCode: '103', title: 'مساعده و وام کارکنان', level: 'moein', nature: 'debit', isSystem: true },
+
+  { id: 'acc-104', code: '104', parentCode: '1', title: 'موجودی مواد و کالا (استاندارد شماره ۸)', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-10401', code: '10401', parentCode: '104', title: 'موجودی کالای انبار مرکزی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10402', code: '10402', parentCode: '104', title: 'کالای در راه و سفارشات خرید', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10403', code: '10403', parentCode: '104', title: 'موجودی مواد اولیه، نخ و پارچه خام', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10404', code: '10404', parentCode: '104', title: 'موجودی کالای در جریان ساخت / رنگرزی', level: 'moein', nature: 'debit', isSystem: true },
+
+  { id: 'acc-105', code: '105', parentCode: '1', title: 'پیش‌پرداخت‌ها، سپرده‌ها و اعتبار مالیاتی', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-10501', code: '10501', parentCode: '105', title: 'پیش‌پرداخت خرید کالا و خدمات', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10502', code: '10502', parentCode: '105', title: 'مالیات بر ارزش افزوده خرید (قابل کسر)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-10503', code: '10503', parentCode: '105', title: 'سپرده‌های حسن انجام کار و ودیعه اجاره', level: 'moein', nature: 'debit', isSystem: true },
+
+  // ۲. دارایی‌های غیرجاری
+  { id: 'acc-2', code: '2', title: 'دارایی‌های غیرجاری', level: 'group', nature: 'debit', isSystem: true },
+  { id: 'acc-201', code: '201', parentCode: '2', title: 'دارایی‌های ثابت مشهود', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-20101', code: '20101', parentCode: '201', title: 'اثاثه و منصوبات اداری', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-20102', code: '20102', parentCode: '201', title: 'وسایط نقلیه', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-20103', code: '20103', parentCode: '201', title: 'رایانه و تجهیزات الکترونیکی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-20104', code: '20104', parentCode: '201', title: 'زمین و ساختمان', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-20105', code: '20105', parentCode: '201', title: 'ماشین‌آلات و تجهیزات کارگاهی و بافندگی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-202', code: '202', parentCode: '2', title: 'استهلاک انباشته دارایی‌های ثابت (کاهنده)', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-20201', code: '20201', parentCode: '202', title: 'استهلاک انباشته اموال و تجهیزات', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-203', code: '203', parentCode: '2', title: 'دارایی‌های نامشهود', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-20301', code: '20301', parentCode: '203', title: 'نرم‌افزارها، سرقفلی و امتیازات', level: 'moein', nature: 'debit', isSystem: true },
+
+  // ۳. بدهی‌ها (جاری و غیرجاری)
+  { id: 'acc-3', code: '3', title: 'بدهی‌ها (جاری و غیرجاری)', level: 'group', nature: 'credit', isSystem: true },
+  { id: 'acc-301', code: '301', parentCode: '3', title: 'حساب‌های پرداختنی تجاری و غیرتجاری', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-30101', code: '30101', parentCode: '301', title: 'تامین‌کنندگان کالا و خدمات (بستانکاران)', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30102', code: '30102', parentCode: '301', title: 'سایر حساب‌های پرداختنی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-302', code: '302', parentCode: '3', title: 'اسناد پرداختنی تجاری', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-30201', code: '30201', parentCode: '302', title: 'چک‌های پرداختنی عهده بانک‌ها', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-303', code: '303', parentCode: '3', title: 'مالیات، بیمه، پیش‌دریافت‌ها و ذخایر جاری', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-30301', code: '30301', parentCode: '303', title: 'مالیات و عوارض بر ارزش افزوده فروش (پرداختنی)', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30302', code: '30302', parentCode: '303', title: 'حقوق و دستمزد پرداختنی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30303', code: '30303', parentCode: '303', title: 'حق بیمه تامین اجتماعی پرداختنی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30304', code: '30304', parentCode: '303', title: 'مالیات حقوق پرداختنی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30305', code: '30305', parentCode: '303', title: 'ذخیره مالیات بر درآمد (عملکرد)', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30306', code: '30306', parentCode: '303', title: 'پیش‌دریافت از مشتریان', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-304', code: '304', parentCode: '3', title: 'تسهیلات مالی و بدهی‌های غیرجاری', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-30401', code: '30401', parentCode: '304', title: 'تسهیلات مالی کوتاه‌مدت بانکی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30402', code: '30402', parentCode: '304', title: 'تسهیلات مالی بلندمدت بانکی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-30403', code: '30403', parentCode: '304', title: 'ذخیره مزایای پایان خدمت کارکنان (سنوات)', level: 'moein', nature: 'credit', isSystem: true },
+
+  // ۴. حقوق مالکانه و سرمایه
+  { id: 'acc-4', code: '4', title: 'حقوق مالکانه و سرمایه', level: 'group', nature: 'credit', isSystem: true },
+  { id: 'acc-401', code: '401', parentCode: '4', title: 'سرمایه و اندوخته‌ها', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-40101', code: '40101', parentCode: '401', title: 'سرمایه شرکا و موسسین', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-40102', code: '40102', parentCode: '401', title: 'اندوخته قانونی (ماده ۱۴۰ قانون تجارت)', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-40103', code: '40103', parentCode: '401', title: 'سایر اندوخته‌ها و احتیاطی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-402', code: '402', parentCode: '4', title: 'سود و زیان انباشته', level: 'kol', nature: 'both', isSystem: true },
+  { id: 'acc-40201', code: '40201', parentCode: '402', title: 'سود/زیان انباشته سنواتی', level: 'moein', nature: 'both', isSystem: true },
+  { id: 'acc-403', code: '403', parentCode: '4', title: 'جاری شرکا و سهامداران', level: 'kol', nature: 'both', isSystem: true },
+  { id: 'acc-40301', code: '40301', parentCode: '403', title: 'حساب جاری شرکا', level: 'moein', nature: 'both', isSystem: true },
+  { id: 'acc-40302', code: '40302', parentCode: '403', title: 'برداشت‌های جاری شرکا (کاهنده)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-40303', code: '40303', parentCode: '403', title: 'واریز و آورده شرکا', level: 'moein', nature: 'credit', isSystem: true },
+
+  // ۵. درآمدها
+  { id: 'acc-5', code: '5', title: 'درآمدها', level: 'group', nature: 'credit', isSystem: true },
+  { id: 'acc-501', code: '501', parentCode: '5', title: 'فروش ناخالص کالا و خدمات', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-50101', code: '50101', parentCode: '501', title: 'فروش کالای بازرگانی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-50102', code: '50102', parentCode: '501', title: 'ارائه خدمات فنی، بافندگی و اجرایی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-502', code: '502', parentCode: '5', title: 'برگشت از فروش و تخفیفات (کاهنده درآمد)', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-50201', code: '50201', parentCode: '502', title: 'برگشت از فروش کالا', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-50202', code: '50202', parentCode: '502', title: 'تخفیفات نقدی اعطایی فروش', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-503', code: '503', parentCode: '5', title: 'سایر درآمدهای غیرعملیاتی', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-50301', code: '50301', parentCode: '503', title: 'سود سپرده‌های بانکی', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-50302', code: '50302', parentCode: '503', title: 'سایر درآمدهای متفرقه و غیرعملیاتی', level: 'moein', nature: 'credit', isSystem: true },
+
+  // ۶. بهای تمام‌شده
+  { id: 'acc-6', code: '6', title: 'بهای تمام‌شده', level: 'group', nature: 'debit', isSystem: true },
+  { id: 'acc-601', code: '601', parentCode: '6', title: 'بهای تمام‌شده کالای فروش‌رفته', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-60101', code: '60101', parentCode: '601', title: 'بهای تمام‌شده کالای فروش‌رفته (COGS)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-602', code: '602', parentCode: '6', title: 'خرید کالا و هزینه حمل خرید', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-60201', code: '60201', parentCode: '602', title: 'خرید کالای بازرگانی (دوره‌ای)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-60202', code: '60202', parentCode: '602', title: 'هزینه حمل و نقل کالای خریداری‌شده', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-603', code: '603', parentCode: '6', title: 'برگشت از خرید و تخفیفات (کاهنده)', level: 'kol', nature: 'credit', isSystem: true },
+  { id: 'acc-60301', code: '60301', parentCode: '603', title: 'برگشت از خرید کالا', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-60302', code: '60302', parentCode: '603', title: 'تخفیفات نقدی کسب‌شده خرید', level: 'moein', nature: 'credit', isSystem: true },
+  { id: 'acc-604', code: '604', parentCode: '6', title: 'کسری و اضافات انبارگردانی', level: 'kol', nature: 'both', isSystem: true },
+  { id: 'acc-60401', code: '60401', parentCode: '604', title: 'تعدیل کسری و اضافات انبارگردانی', level: 'moein', nature: 'both', isSystem: true },
+
+  // ۷. هزینه‌ها
+  { id: 'acc-7', code: '7', title: 'هزینه‌ها', level: 'group', nature: 'debit', isSystem: true },
+  { id: 'acc-701', code: '701', parentCode: '7', title: 'هزینه‌های حقوق و دستمزد پرسنل', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-70101', code: '70101', parentCode: '701', title: 'حقوق و مزایای کارکنان', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70102', code: '70102', parentCode: '701', title: 'حق بیمه سهم کارفرما (۲۳٪)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70103', code: '70103', parentCode: '701', title: 'پاداش، عیدی و سنوات', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-702', code: '702', parentCode: '7', title: 'هزینه‌های عمومی و اداری', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-70201', code: '70201', parentCode: '702', title: 'هزینه اجاره دفتر و انبار', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70202', code: '70202', parentCode: '702', title: 'هزینه آب، برق، گاز و تلفن و اینترنت', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70203', code: '70203', parentCode: '702', title: 'هزینه ملزومات اداری و مصرفی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70204', code: '70204', parentCode: '702', title: 'هزینه پذیرایی، آبدارخانه و جلسات', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70205', code: '70205', parentCode: '702', title: 'هزینه تعمیرات و نگهداری تجهیزات', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70206', code: '70206', parentCode: '702', title: 'هزینه ایاب و ذهاب و سفر', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70207', code: '70207', parentCode: '702', title: 'هزینه بیمه دارایی‌ها، انبار و آتش‌سوزی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70208', code: '70208', parentCode: '702', title: 'هزینه استهلاک دارایی‌های ثابت', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70209', code: '70209', parentCode: '702', title: 'هزینه خدمات حسابداری، حسابرسی و حقوقی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-703', code: '703', parentCode: '7', title: 'هزینه‌های بازاریابی و فروش', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-70301', code: '70301', parentCode: '703', title: 'هزینه تبلیغات و بازاریابی دیجیتال', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70302', code: '70302', parentCode: '703', title: 'هزینه حمل و نقل، ارسال و پیک', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70303', code: '70303', parentCode: '703', title: 'پورسانت و کارمزد فروش', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70304', code: '70304', parentCode: '703', title: 'هزینه بسته‌بندی، برش و بارگیری', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-704', code: '704', parentCode: '7', title: 'هزینه‌های مالی و کارمزد بانکی', level: 'kol', nature: 'debit', isSystem: true },
+  { id: 'acc-70401', code: '70401', parentCode: '704', title: 'کارمزد خدمات بانکی و دستگاه پوز', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70402', code: '70402', parentCode: '704', title: 'هزینه بهره و تسهیلات مالی', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-70403', code: '70403', parentCode: '704', title: 'جرایم، خسارات و هزینه‌های غیرعملیاتی', level: 'moein', nature: 'debit', isSystem: true },
+
+  // ۸. حساب‌های بستن و انتظامی
+  { id: 'acc-8', code: '8', title: 'حساب‌های بستن و انتظامی', level: 'group', nature: 'both', isSystem: true },
+  { id: 'acc-801', code: '801', parentCode: '8', title: 'خلاصه سود و زیان عملکرد سال', level: 'kol', nature: 'both', isSystem: true },
+  { id: 'acc-80101', code: '80101', parentCode: '801', title: 'خلاصه سود و زیان (بستن حساب‌های موقت)', level: 'moein', nature: 'both', isSystem: true },
+  { id: 'acc-802', code: '802', parentCode: '8', title: 'تراز اختتامیه و افتتاحیه', level: 'kol', nature: 'both', isSystem: true },
+  { id: 'acc-80201', code: '80201', parentCode: '802', title: 'تراز اختتامیه / افتتاحیه انتقالی', level: 'moein', nature: 'both', isSystem: true },
+  { id: 'acc-803', code: '803', parentCode: '8', title: 'حساب‌های انتظامی', level: 'kol', nature: 'both', isSystem: true },
+  { id: 'acc-80301', code: '80301', parentCode: '803', title: 'حساب‌های انتظامی (ضمانت‌نامه‌ها و وثایق)', level: 'moein', nature: 'debit', isSystem: true },
+  { id: 'acc-80302', code: '80302', parentCode: '803', title: 'طرف حساب‌های انتظامی', level: 'moein', nature: 'credit', isSystem: true },
+];
+
+module.exports = {
+  defaultCompanySettings,
+  defaultFinancialYears,
+  defaultChartOfAccounts,
+};

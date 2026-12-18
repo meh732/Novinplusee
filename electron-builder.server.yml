@@ -1,0 +1,53 @@
+appId: ir.hesabdarimeh.server
+productName: Hesabdari-Meh-Server
+copyright: Copyright © 2026 Hesabdari Meh
+directories:
+  output: release/server
+  buildResources: build
+extraMetadata:
+  main: electron-main.cjs
+files:
+  - dist/**/*
+  - public/**/*
+  - electron-main.cjs
+  - electron-preload.cjs
+  - server.cjs
+  - postgres-engine.cjs
+  - accounting-server-core.cjs
+  - default-accounts.cjs
+  - assets/**/*
+  - package.json
+  - "!src/**/*"
+  - "!src-tauri/**/*"
+  - "!windows_setup/**/*"
+  - "!release/**/*"
+  - "!data/**/*"
+  - "!electron-client-*"
+asar: true
+asarUnpack:
+  - node_modules/@electric-sql/pglite/**/*
+  - node_modules/pg/**/*
+  - node_modules/express/**/*
+win:
+  icon: src-tauri/icons/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Hesabdari Meh Server (PostgreSQL)
+  include: build/nsis-server-firewall.nsh
+linux:
+  icon: src-tauri/icons/128x128.png
+  category: Office
+  target:
+    - AppImage
+    - deb
