@@ -1,5 +1,5 @@
 /**
- * Lightweight Electron Client ("حسابداری مَه - نسخه کلاینت")
+ * Lightweight Electron Client ("حسابداری مِه - نسخه کلاینت")
  * ----------------------------------------------------------------------
  * - Zero PostgreSQL / Zero embedded server bundled (ultra-lightweight client).
  * - Connects directly to any central Linux or Electron Server (HTTP or HTTPS).
@@ -152,7 +152,7 @@ function buildClientMenuAndTray() {
 
   const template = [
     {
-      label: 'کلاینت حسابداری مَه',
+      label: 'کلاینت حسابداری مِه',
       submenu: [
         {
           label: cfg.serverUrl ? `سرور متصل: ${cfg.serverUrl}` : 'سرور مرکزی تنظیم نشده است',
@@ -196,7 +196,7 @@ function buildClientMenuAndTray() {
       const iconPath = getAppIconPath();
       const iconImg = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
       tray = new Tray(iconImg);
-      tray.setToolTip('کلاینت حسابداری مَه');
+      tray.setToolTip('کلاینت حسابداری مِه');
       tray.on('double-click', () => {
         if (mainWindow) {
           mainWindow.show();
@@ -211,7 +211,7 @@ function buildClientMenuAndTray() {
   if (tray) {
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: cfg.serverUrl || 'کلاینت حسابداری مَه', enabled: false },
+        { label: cfg.serverUrl || 'کلاینت حسابداری مِه', enabled: false },
         { label: 'نمایش پنجره', click: () => { mainWindow?.show(); mainWindow?.focus(); } },
         { label: 'تغییر آدرس سرور مرکزی...', click: () => void openConnectScreen() },
         { type: 'separator' },
@@ -340,7 +340,7 @@ if (!gotLock) {
       height: 840,
       minWidth: 960,
       minHeight: 640,
-      title: 'حسابداری مَه - نسخه کلاینت شبکه',
+      title: 'حسابداری مِه - نسخه کلاینت شبکه',
       icon: getAppIconPath(),
       webPreferences: {
         preload: path.join(__dirname, 'electron-client-preload.cjs'),

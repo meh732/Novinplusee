@@ -1,5 +1,5 @@
 /**
- * Unified PostgreSQL Database Engine for Persian Accounting System ("حسابداری مَه")
+ * Unified PostgreSQL Database Engine for Persian Accounting System ("حسابداری مِه")
  * -----------------------------------------------------------------------------
  * Supports TWO seamless PostgreSQL backends through a single ACID-safe API:
  *   1. External PostgreSQL Server (`pg` Pool) when DATABASE_URL or PGHOST/SQL_HOST is set.

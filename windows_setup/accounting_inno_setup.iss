@@ -1,7 +1,7 @@
 ; Inno Setup Script for Persian Accounting System (Hesabdari Meh)
 ; Produces a single Setup.exe containing both Server and Client with Desktop shortcuts
 
-#define MyAppName "حسابداری مَه"
+#define MyAppName "حسابداری مِه"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "Hesabdari Meh Co."
 #define MyAppExeName "Hesabdari-Meh-Server.exe"
@@ -31,9 +31,9 @@ Source: "..\dist-server\Hesabdari-Meh-Server.exe"; DestDir: "{app}"; Flags: igno
 Source: "..\dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\اجرای سرور حسابداری مَه"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\اجرای سرور حسابداری مِه"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\ورود به حسابداری (مرورگر)"; Filename: "http://localhost:3000"
-Name: "{autodesktop}\حسابداری مَه"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\حسابداری مِه"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "اجرای سرور حسابداری پس از پایان نصب"; Flags: nowait postinstall skipifsilent

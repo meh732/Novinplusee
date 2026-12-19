@@ -183,7 +183,7 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({ companyName })
           </div>
           <div>
             <h1 className="text-base font-bold text-[#171717]">
-              {companyName || 'حسابداری مَه'}
+              {companyName || 'حسابداری مِه'}
             </h1>
             <p className="text-[11px] text-[#5C5C57] mt-0.5">
               {isLoading

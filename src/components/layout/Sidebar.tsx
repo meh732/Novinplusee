@@ -225,10 +225,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="h-10 sm:h-11 px-3 border-b border-[#E5E5DF] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-6 h-6 rounded-md bg-[#0F5C52] text-white flex items-center justify-center font-extrabold text-[11px] shrink-0">
-              مَه
+              مِه
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-[#171717] truncate">حسابداری مَه</div>
+              <div className="text-xs font-bold text-[#171717] truncate">حسابداری مِه</div>
             </div>
           </div>
 

@@ -79,7 +79,7 @@ export function exportStructuredExcel(
     const merges: XLSX.Range[] = [];
 
     // Row 0: Company & Report Title
-    aoa.push([`${sheet.companyName || 'حسابداری مَه'} — ${sheet.reportTitle}`]);
+    aoa.push([`${sheet.companyName || 'حسابداری مِه'} — ${sheet.reportTitle}`]);
     merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: colCount - 1 } });
 
     // Row 1: Subtitle / Date
@@ -500,7 +500,7 @@ export function exportStructuredPdf(report: PdfReportDefinition): void {
   <div class="doc-frame">
     <div class="doc-header">
       <div>
-        <div class="company-name">${escapeHtml(report.companyName || 'حسابداری مَه')}</div>
+        <div class="company-name">${escapeHtml(report.companyName || 'حسابداری مِه')}</div>
         <div style="font-size:9.5px;color:#5C5C57;">سیستم یکپارچه حسابداری و انبارداری</div>
       </div>
       <div>

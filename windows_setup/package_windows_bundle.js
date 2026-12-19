@@ -39,13 +39,13 @@ export async function createClientBundle(serverUrl = 'http://localhost:3000') {
   if (fs.existsSync(standaloneExePath)) {
     const exeBuf = fs.readFileSync(standaloneExePath);
     zip.file('Hesabdari-Meh-Client.exe', exeBuf);
-    zip.file('حسابداری_مَه_کلاینت.exe', exeBuf);
+    zip.file('حسابداری_مِه_کلاینت.exe', exeBuf);
   }
 
   // Quick batch launcher
   const launcherScript = `@echo off
 chcp 65001 >nul
-title حسابداری مَه - نسخه کلاینت ویندوز
+title حسابداری مِه - نسخه کلاینت ویندوز
 set "SERVER_TARGET_URL=${serverUrl}"
 if not "%~1"=="" set "SERVER_TARGET_URL=%~1"
 
@@ -68,7 +68,7 @@ exit /b 0
 
   // Desktop Shortcut Script (VBS)
   const shortcutCreator = `Set oWS = WScript.CreateObject("WScript.Shell")
-sLinkFile = oWS.SpecialFolders("Desktop") & "\\حسابداری مَه (کلاینت).lnk"
+sLinkFile = oWS.SpecialFolders("Desktop") & "\\حسابداری مِه (کلاینت).lnk"
 Set oLink = oWS.CreateShortcut(sLinkFile)
 sCurrentDir = oWS.CurrentDirectory
 
@@ -79,9 +79,9 @@ Else
 End If
 
 oLink.WorkingDirectory = sCurrentDir
-oLink.Description = "حسابداری مَه - کلاینت ویندوز"
+oLink.Description = "حسابداری مِه - کلاینت ویندوز"
 oLink.Save
-WScript.Echo "میانبر کلاینت حسابداری مَه با موفقیت روی دسکتاپ ایجاد شد."
+WScript.Echo "میانبر کلاینت حسابداری مِه با موفقیت روی دسکتاپ ایجاد شد."
 `;
   zip.file('ایجاد_میانبر_کلاینت_روی_دسکتاپ.vbs', shortcutCreator);
 
@@ -150,11 +150,11 @@ export async function createServerBundle() {
   // 2. CMD Launchers
   const startCmd = `@echo off
 chcp 65001 >nul
-title سرور مرکزی حسابداری مَه
+title سرور مرکزی حسابداری مِه
 cd /d "%~dp0"
 cls
 echo ===================================================================
-echo             سرور مرکزی و پایگاه داده حسابداری مَه
+echo             سرور مرکزی و پایگاه داده حسابداری مِه
 echo ===================================================================
 echo  در حال اجرای سرور داخلی پرتابل روی پورت 3000...
 echo  (این پنجره را نبندید تا سایر کامپیوترها بتوانند وصل شوند)
@@ -185,7 +185,7 @@ start "" "http://localhost:3000"
   // 3. Stop Server CMD
   const stopCmd = `@echo off
 chcp 65001 >nul
-title توقف سرور حسابداری مَه
+title توقف سرور حسابداری مِه
 taskkill /f /im node.exe 2>nul
 echo سرور با موفقیت متوقف شد.
 pause
@@ -195,7 +195,7 @@ pause
 
   // 4. Desktop Shortcut Creator for Server
   const serverShortcut = `Set oWS = WScript.CreateObject("WScript.Shell")
-sLinkFile = oWS.SpecialFolders("Desktop") & "\\سرور حسابداری مَه.lnk"
+sLinkFile = oWS.SpecialFolders("Desktop") & "\\سرور حسابداری مِه.lnk"
 Set oLink = oWS.CreateShortcut(sLinkFile)
 sCurrentDir = oWS.CurrentDirectory
 
@@ -206,9 +206,9 @@ Else
 End If
 
 oLink.WorkingDirectory = sCurrentDir
-oLink.Description = "سرور مرکزی حسابداری مَه"
+oLink.Description = "سرور مرکزی حسابداری مِه"
 oLink.Save
-WScript.Echo "میانبر سرور حسابداری مَه با موفقیت روی دسکتاپ ایجاد شد."
+WScript.Echo "میانبر سرور حسابداری مِه با موفقیت روی دسکتاپ ایجاد شد."
 `;
   zip.file('ایجاد_میانبر_سرور_روی_دسکتاپ.vbs', serverShortcut);
   fs.writeFileSync(path.join(distServerDir, 'ایجاد_میانبر_سرور_روی_دسکتاپ.vbs'), serverShortcut, 'utf-8');
@@ -292,7 +292,7 @@ WScript.Echo "میانبر سرور حسابداری مَه با موفقیت ر
 
   // 8. Server Readme & Guide
   const serverGuide = `===================================================================
-       بسته سرور مستقل و پرتابل ویندوز (PostgreSQL یکپارچه) - حسابداری مَه
+       بسته سرور مستقل و پرتابل ویندوز (PostgreSQL یکپارچه) - حسابداری مِه
 ===================================================================
 این بسته شامل سرور و پایگاه‌داده داخلی PostgreSQL بدون نیاز به دانلود جداگانه است
 و به صورت کاملاً آفلاین و شبکه‌ای بدون نیاز به اینترنت کار می‌کند.

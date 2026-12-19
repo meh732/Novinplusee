@@ -52,9 +52,9 @@ async function startLinuxServer() {
     } else {
       res.send(`
         <html dir="rtl">
-          <head><meta charset="utf-8"><title>حسابداری مَه</title></head>
+          <head><meta charset="utf-8"><title>حسابداری مِه</title></head>
           <body style="font-family: Tahoma, sans-serif; text-align: center; padding: 50px; background: #0f172a; color: #fff;">
-            <h2>سرور PostgreSQL حسابداری مَه فعال است</h2>
+            <h2>سرور PostgreSQL حسابداری مِه فعال است</h2>
             <p>موتور دیتابیس: ${pgEngine.mode} | پورت: ${PORT}</p>
           </body>
         </html>

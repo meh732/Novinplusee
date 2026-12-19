@@ -652,7 +652,7 @@ export const DispatchOrdersView: React.FC = () => {
               onClick={() => {
                 const isBlind = roleView === 'warehouse';
                 exportStructuredPdf({
-                  companyName: settings.companyName || 'حسابداری مَه',
+                  companyName: settings.companyName || 'حسابداری مِه',
                   reportTitle: isBlind ? 'گزارش لیست بیجک‌های انبار' : 'گزارش لیست حواله‌های فروش',
                   subtitle: `تعداد حواله: ${filteredOrders.length} فقره`,
                   landscape: true,

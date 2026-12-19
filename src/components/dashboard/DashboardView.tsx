@@ -103,7 +103,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             نمای کلی مالی
           </h2>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#5C5C57] tabular-nums">
-            <span>{settings.companyName || 'حسابداری مَه'}</span>
+            <span>{settings.companyName || 'حسابداری مِه'}</span>
             <span className="text-[#D4D4CC]" aria-hidden="true">·</span>
             <span>
               {settings.financialYear

@@ -131,7 +131,7 @@ const handleUpdate = async (update, platform) => {
         ],
       };
       const welcomeText =
-        'به ربات دستیار متصل به پایگاه‌داده PostgreSQL حسابداری مَه خوش آمدید.\n\nلطفاً گزینه مورد نظر را انتخاب کنید:';
+        'به ربات دستیار متصل به پایگاه‌داده PostgreSQL حسابداری مِه خوش آمدید.\n\nلطفاً گزینه مورد نظر را انتخاب کنید:';
       if (platform === 'telegram') await sendTelegramMessage(chatId, welcomeText, replyMarkup);
       if (platform === 'bale') await sendBaleMessage(chatId, welcomeText, replyMarkup);
     } else if (text === '/report') {

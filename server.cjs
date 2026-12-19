@@ -59,9 +59,9 @@ async function startAccountingServer(options = {}) {
     } else {
       res.send(`
         <html dir="rtl">
-          <head><meta charset="utf-8"><title>سرور حسابداری مَه</title></head>
+          <head><meta charset="utf-8"><title>سرور حسابداری مِه</title></head>
           <body style="font-family: Tahoma, sans-serif; text-align: center; padding: 50px; background: #0f172a; color: #fff;">
-            <h2>سرور مرکزی PostgreSQL حسابداری مَه در حال اجراست</h2>
+            <h2>سرور مرکزی PostgreSQL حسابداری مِه در حال اجراست</h2>
             <p>موتور دیتابیس: ${pgEngine.mode} | پورت: ${port}</p>
           </body>
         </html>

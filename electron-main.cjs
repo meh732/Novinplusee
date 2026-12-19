@@ -1,5 +1,5 @@
 /**
- * Self-Contained Electron Server Shell ("حسابداری مَه")
+ * Self-Contained Electron Server Shell ("حسابداری مِه")
  * ----------------------------------------------------------------------
  * - Bundles ALL prerequisites + Express + embedded PostgreSQL (@electric-sql/pglite)
  *   inside the installer package (zero external Node.js or PostgreSQL required).
@@ -215,7 +215,7 @@ async function loadTargetInWindow(cfg) {
     const escapedUrl = targetUrl.replace(/[<>&"']/g, '');
     const html = `
       <html dir="rtl" lang="fa">
-        <head><meta charset="utf-8"><title>خطای اتصال - حسابداری مَه</title></head>
+        <head><meta charset="utf-8"><title>خطای اتصال - حسابداری مِه</title></head>
         <body style="font-family: Tahoma, sans-serif; background:#F7F7F5; color:#171717; display:flex; align-items:center; justify-content:center; height:100vh; margin:0;">
           <div style="max-width:460px; background:#FFFFFF; border:1px solid #E5E5DF; border-radius:16px; padding:28px; text-align:center;">
             <h2 style="margin-top:0; color:#B91C1C; font-size:18px;">عدم برقراری ارتباط با سرور</h2>
@@ -244,7 +244,7 @@ function openPortConfigDialog() {
     maximizable: false,
     parent: mainWindow || undefined,
     modal: Boolean(mainWindow),
-    title: 'تنظیم پورت و اشتراک شبکه - سرور حسابداری مَه',
+    title: 'تنظیم پورت و اشتراک شبکه - سرور حسابداری مِه',
     icon: getAppIconPath(),
     autoHideMenuBar: true,
     webPreferences: {
@@ -312,7 +312,7 @@ function buildAppMenuAndTray() {
 
   const template = [
     {
-      label: 'سرور حسابداری مَه (PostgreSQL)',
+      label: 'سرور حسابداری مِه (PostgreSQL)',
       submenu: [
         {
           label: `آدرس اشتراک شبکه: ${shareUrl}`,
@@ -410,10 +410,10 @@ function buildAppMenuAndTray() {
   }
 
   if (tray) {
-    tray.setToolTip(`سرور حسابداری مَه (PostgreSQL - پورت ${cfg.port} - ${shareUrl})`);
+    tray.setToolTip(`سرور حسابداری مِه (PostgreSQL - پورت ${cfg.port} - ${shareUrl})`);
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: `سرور حسابداری مَه (پورت ${cfg.port})`, enabled: false },
+        { label: `سرور حسابداری مِه (پورت ${cfg.port})`, enabled: false },
         { label: shareUrl, enabled: false },
         {
           label: 'کپی آدرس اشتراک شبکه',
@@ -542,7 +542,7 @@ async function createMainWindow() {
     height: 840,
     minWidth: 1024,
     minHeight: 680,
-    title: 'سرور مرکزی حسابداری مَه (PostgreSQL + اشتراک شبکه)',
+    title: 'سرور مرکزی حسابداری مِه (PostgreSQL + اشتراک شبکه)',
     icon: getAppIconPath(),
     autoHideMenuBar: false,
     webPreferences: {

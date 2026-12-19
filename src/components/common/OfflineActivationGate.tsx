@@ -195,7 +195,7 @@ export const OfflineActivationGate: React.FC<OfflineActivationGateProps> = ({ ch
               <span>فعال‌سازی سرور مرکزی</span>
             </div>
             <h1 className="text-sm sm:text-base font-bold text-[#171717]">
-              فعال‌سازی سامانه حسابداری مَه
+              فعال‌سازی سامانه حسابداری مِه
             </h1>
             <p className="text-[11px] text-[#5C5C57] mt-0.5 leading-relaxed">
               با یک‌بار فعال‌سازی روی این سرور، تمامی کلاینت‌های شبکه بدون نیاز به فعال‌سازی مجدد متصل می‌شوند.

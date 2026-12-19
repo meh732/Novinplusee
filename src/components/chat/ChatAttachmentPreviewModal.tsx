@@ -71,7 +71,7 @@ export const ChatAttachmentPreviewModal: React.FC<ChatAttachmentPreviewModalProp
   const handlePrintPdf = () => {
     if (!report) return;
     exportStructuredPdf({
-      companyName: report.companyName || 'حسابداری مَه',
+      companyName: report.companyName || 'حسابداری مِه',
       reportTitle: report.title,
       subtitle: report.subtitle,
       landscape: report.landscape,
@@ -90,7 +90,7 @@ export const ChatAttachmentPreviewModal: React.FC<ChatAttachmentPreviewModalProp
     exportStructuredExcel(`${safeName}.xlsx`, [
       {
         sheetName: report.title.slice(0, 28),
-        companyName: report.companyName || 'حسابداری مَه',
+        companyName: report.companyName || 'حسابداری مِه',
         reportTitle: report.title,
         subtitle: report.subtitle,
         metaPairs: report.metaPairs,
@@ -141,7 +141,7 @@ export const ChatAttachmentPreviewModal: React.FC<ChatAttachmentPreviewModalProp
               </h3>
               <p className="text-[11px] text-[#5C5C57] truncate">
                 {report
-                  ? `${report.companyName || 'حسابداری مَه'} • ${report.shamsiDate || ''} • ${report.rows.length} ردیف`
+                  ? `${report.companyName || 'حسابداری مِه'} • ${report.shamsiDate || ''} • ${report.rows.length} ردیف`
                   : `${file?.mimeType} • ${formatFileSize(file?.sizeBytes || 0)}`}
               </p>
             </div>

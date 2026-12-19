@@ -43,7 +43,7 @@ export const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
               <Smartphone className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-sm text-[#171717] truncate">نصب اپلیکیشن حسابداری مَه</h3>
+              <h3 className="font-bold text-sm text-[#171717] truncate">نصب اپلیکیشن حسابداری مِه</h3>
               <p className="text-[11px] text-[#5C5C57] truncate">
                 دسترسی مستقیم روی صفحه اصلی با نوتیفیکیشن کارتابل
               </p>

@@ -122,7 +122,7 @@ export async function saveCloudBackupSnapshot(params: {
     const existingProfile = await getDoc(profileRef);
     if (existingProfile.exists()) {
       await updateDoc(profileRef, {
-        displayName: (user.displayName || 'کاربر حسابداری مَه').slice(0, 120),
+        displayName: (user.displayName || 'کاربر حسابداری مِه').slice(0, 120),
         email: (user.email || '').slice(0, 200),
         defaultWorkspaceId: workspaceId,
         updatedAt: serverTimestamp(),
@@ -130,7 +130,7 @@ export async function saveCloudBackupSnapshot(params: {
     } else {
       await setDoc(profileRef, {
         uid: cleanUid,
-        displayName: (user.displayName || 'کاربر حسابداری مَه').slice(0, 120),
+        displayName: (user.displayName || 'کاربر حسابداری مِه').slice(0, 120),
         email: (user.email || '').slice(0, 200),
         defaultWorkspaceId: workspaceId,
         createdAt: serverTimestamp(),

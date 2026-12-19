@@ -195,7 +195,7 @@ export function buildChatReportAttachment(
   data: AccountingSnapshotForChat,
   options?: { entityId?: string; hidePrices?: boolean }
 ): ChatReportAttachment | null {
-  const companyName = data.settings.companyName || 'حسابداری مَه';
+  const companyName = data.settings.companyName || 'حسابداری مِه';
   const currency = data.settings.currency || 'ریال';
   const shamsiDate = getCurrentShamsiDate();
   const generatedAt = new Date().toISOString();

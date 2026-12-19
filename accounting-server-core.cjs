@@ -1,5 +1,5 @@
 /**
- * Shared Express API & PostgreSQL Synchronization Core ("حسابداری مَه")
+ * Shared Express API & PostgreSQL Synchronization Core ("حسابداری مِه")
  * Used uniformly by:
  *   - server.ts (Development & Full-stack TypeScript production)
  *   - server.js (Linux systemd server)
@@ -1653,10 +1653,10 @@ async function setupAccountingServerCore(app, options = {}) {
 
       const launcherContent = `@echo off
 chcp 65001 >nul
-title حسابداری مَه - نسخه کلاینت ویندوز
+title حسابداری مِه - نسخه کلاینت ویندوز
 cls
 echo ===================================================================
-echo             سامانه جامع حسابداری و مالی مَه
+echo             سامانه جامع حسابداری و مالی مِه
 echo ===================================================================
 echo در حال اجرای نسخه اختصاصی و سبک ویندوز...
 echo آدرس سرور: ${serverUrl}
@@ -1692,20 +1692,20 @@ exit /b 0
       zip.file('Hesabdari-Meh-Launcher.bat', launcherContent);
 
       const shortcutContent = `Set oWS = WScript.CreateObject("WScript.Shell")
-sLinkFile = oWS.SpecialFolders("Desktop") & "\\حسابداری مَه.lnk"
+sLinkFile = oWS.SpecialFolders("Desktop") & "\\حسابداری مِه.lnk"
 Set oLink = oWS.CreateShortcut(sLinkFile)
 sCurrentDir = oWS.CurrentDirectory
 oLink.TargetPath = sCurrentDir & "\\اجرای_حسابداری_مه.cmd"
 oLink.WorkingDirectory = sCurrentDir
-oLink.Description = "نرم افزار حسابداری مَه - کلاینت ویندوز"
+oLink.Description = "نرم افزار حسابداری مِه - کلاینت ویندوز"
 oLink.WindowStyle = 7
 oLink.Save
-WScript.Echo "میانبر حسابداری مَه با موفقیت روی دسکتاپ ویندوز ایجاد شد."
+WScript.Echo "میانبر حسابداری مِه با موفقیت روی دسکتاپ ویندوز ایجاد شد."
 `;
       zip.file('ایجاد_میانبر_روی_دسکتاپ.vbs', shortcutContent);
 
       const instructions = `===================================================================
-      راهنمای اجرای سریع کلاینت ویندوز - سامانه حسابداری مَه
+      راهنمای اجرای سریع کلاینت ویندوز - سامانه حسابداری مِه
 ===================================================================
 
 آدرس اتصال متمرکز سرور PostgreSQL:
@@ -1728,7 +1728,7 @@ ${serverUrl}
             finalExe.write(newPayload, markerIndex, 'utf-8');
           }
           zip.file('Hesabdari-Meh-Client.exe', finalExe);
-          zip.file('حسابداری_مَه.exe', finalExe);
+          zip.file('حسابداری_مِه.exe', finalExe);
         } catch (e) {
           console.error('[Server Download] Error patching exe for zip:', e);
         }

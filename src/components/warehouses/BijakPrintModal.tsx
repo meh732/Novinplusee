@@ -165,7 +165,7 @@ export const BijakPrintModal: React.FC<BijakPrintModalProps> = ({
                   </div>
                   <div>
                     <h2 className="text-base font-black text-slate-900">
-                      {settings.companyName || 'حسابداری مَه'}
+                      {settings.companyName || 'حسابداری مِه'}
                     </h2>
                     <p className="text-[11px] text-slate-600 mt-0.5">
                       {settings.tagline || 'سامانه جامع حسابداری و انبارداری'}

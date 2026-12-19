@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AccountingProvider, useAccounting } from './context/AccountingContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { testConnection } from './lib/firebase';
@@ -180,13 +180,16 @@ const AccountingApp: React.FC = () => {
   const [calculatorFocusSignal, setCalculatorFocusSignal] = useState(0);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
-  // Navigation history for Back / Forward menu switching
+  // Navigation history for Back / Forward menu switching (Desktop + Android Back + iOS Swipe Back)
   const [tabHistoryState, setTabHistoryState] = useState<{ stack: NavTab[]; index: number }>(() => ({
     stack: [activeTab],
     index: 0,
   }));
+  const [showExitHintToast, setShowExitHintToast] = useState(false);
+  const exitHintTimerRef = useRef<number | null>(null);
+  const lastExitPressRef = useRef<number>(0);
 
-  const navigateToTab = (nextTab: NavTab) => {
+  const navigateToTab = useCallback((nextTab: NavTab) => {
     setActiveTab(nextTab);
     setTabHistoryState((prev) => {
       if (prev.stack[prev.index] === nextTab) return prev;
@@ -194,7 +197,7 @@ const AccountingApp: React.FC = () => {
       const nextStack = [...sliced, nextTab].slice(-40);
       return { stack: nextStack, index: nextStack.length - 1 };
     });
-  };
+  }, []);
 
   const allowedOrderedTabs = SIDEBAR_NAV_ORDER.filter(
     (t) => t === 'chat' || canAccessSection(navTabToSectionKey(t))
@@ -232,6 +235,253 @@ const AccountingApp: React.FC = () => {
     }
   };
 
+  // Live snapshot ref so popstate & iOS edge-swipe handlers always see current UI state without re-binding listeners
+  const backStateRef = useRef({
+    activeTab,
+    tabHistoryState,
+    isCommandPaletteOpen,
+    isShortcutsModalOpen,
+    isCustomizeNavOpen,
+    isMobileQuickSheetOpen,
+    isMobileDrawerOpen,
+    quickPrintInvoice,
+    isInvoiceModalOpen,
+    isVoucherModalOpen,
+    isExpenseModalOpen,
+    isBackupModalOpen,
+    quickFinanceModalType,
+    isCalculatorOpen,
+    canAccessDashboard: canAccessSection(navTabToSectionKey('dashboard')),
+  });
+  backStateRef.current = {
+    activeTab,
+    tabHistoryState,
+    isCommandPaletteOpen,
+    isShortcutsModalOpen,
+    isCustomizeNavOpen,
+    isMobileQuickSheetOpen,
+    isMobileDrawerOpen,
+    quickPrintInvoice,
+    isInvoiceModalOpen,
+    isVoucherModalOpen,
+    isExpenseModalOpen,
+    isBackupModalOpen,
+    quickFinanceModalType,
+    isCalculatorOpen,
+    canAccessDashboard: canAccessSection(navTabToSectionKey('dashboard')),
+  };
+
+  const triggerExitHint = useCallback(() => {
+    setShowExitHintToast(true);
+    if (exitHintTimerRef.current) {
+      window.clearTimeout(exitHintTimerRef.current);
+    }
+    exitHintTimerRef.current = window.setTimeout(() => {
+      setShowExitHintToast(false);
+    }, 2200);
+  }, []);
+
+  const handleMobileBackStep = useCallback(
+    (source: 'popstate' | 'swipe'): boolean => {
+      const s = backStateRef.current;
+
+      // 1. Close topmost open drawer, sheet, or app-level modal first
+      if (s.isCommandPaletteOpen) {
+        setIsCommandPaletteOpen(false);
+        return true;
+      }
+      if (s.isShortcutsModalOpen) {
+        setIsShortcutsModalOpen(false);
+        return true;
+      }
+      if (s.isCustomizeNavOpen) {
+        setIsCustomizeNavOpen(false);
+        return true;
+      }
+      if (s.isMobileQuickSheetOpen) {
+        setIsMobileQuickSheetOpen(false);
+        return true;
+      }
+      if (s.isMobileDrawerOpen) {
+        setIsMobileDrawerOpen(false);
+        return true;
+      }
+      if (s.quickPrintInvoice) {
+        setQuickPrintInvoice(null);
+        return true;
+      }
+      if (s.isInvoiceModalOpen) {
+        setIsInvoiceModalOpen(false);
+        return true;
+      }
+      if (s.isVoucherModalOpen) {
+        setIsVoucherModalOpen(false);
+        return true;
+      }
+      if (s.isExpenseModalOpen) {
+        setIsExpenseModalOpen(false);
+        return true;
+      }
+      if (s.isBackupModalOpen) {
+        setIsBackupModalOpen(false);
+        return true;
+      }
+      if (s.quickFinanceModalType) {
+        setQuickFinanceModalType(null);
+        return true;
+      }
+      if (s.isCalculatorOpen) {
+        setIsCalculatorOpen(false);
+        return true;
+      }
+
+      // 2. If a nested modal is open inside the active view, forward Escape to close it cleanly
+      const nestedModal = document.querySelector('.fixed.inset-0');
+      if (nestedModal) {
+        const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        if (document.activeElement && nestedModal.contains(document.activeElement)) {
+          document.activeElement.dispatchEvent(escEvent);
+        }
+        window.dispatchEvent(escEvent);
+        return true;
+      }
+
+      // 3. Walk back through visited menu history stack
+      if (s.tabHistoryState.index > 0) {
+        const nextIndex = s.tabHistoryState.index - 1;
+        const targetTab = s.tabHistoryState.stack[nextIndex];
+        setTabHistoryState((prev) => ({ ...prev, index: nextIndex }));
+        setActiveTab(targetTab);
+        return true;
+      }
+
+      // 4. If on any sub-menu with no history left, return to Dashboard instead of closing the app
+      if (s.activeTab !== 'dashboard' && s.canAccessDashboard) {
+        setTabHistoryState({ stack: ['dashboard'], index: 0 });
+        setActiveTab('dashboard');
+        return true;
+      }
+
+      // 5. Already on Dashboard with no overlays: on Android Back use double-back-to-exit; on iOS swipe stay inside app
+      if (source === 'popstate') {
+        const now = Date.now();
+        if (now - lastExitPressRef.current < 2200) {
+          return false; // Allow closing on intentional second quick press
+        }
+        lastExitPressRef.current = now;
+        triggerExitHint();
+        return true;
+      }
+      return true;
+    },
+    [triggerExitHint]
+  );
+
+  // Android Hardware/Gesture Back Button & iOS History Popstate Trap
+  useEffect(() => {
+    if (typeof window === 'undefined' || isAuthLoading || requiresLogin) return;
+
+    const pushGuard = () => {
+      try {
+        window.history.pushState({ mehBackGuard: 'app', ts: Date.now() }, '');
+      } catch {
+        // Ignore restricted history environments
+      }
+    };
+
+    // Ensure at least two entries exist (root + active app guard) so first Back fires popstate instead of closing PWA
+    const currentState = window.history.state as { mehBackGuard?: string } | null;
+    if (!currentState?.mehBackGuard) {
+      try {
+        window.history.replaceState({ mehBackGuard: 'root' }, '');
+        pushGuard();
+      } catch {
+        // Ignore restricted history environments
+      }
+    }
+
+    const onPopState = () => {
+      const handled = handleMobileBackStep('popstate');
+      if (handled) {
+        pushGuard();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (exitHintTimerRef.current) {
+        window.clearTimeout(exitHintTimerRef.current);
+      }
+    };
+  }, [handleMobileBackStep, isAuthLoading, requiresLogin]);
+
+  // iOS Safari / PWA Edge Swipe-Back Gesture (supports both left-edge→right and RTL right-edge→left swipes)
+  useEffect(() => {
+    if (typeof window === 'undefined' || isAuthLoading || requiresLogin) return;
+
+    let startX = 0;
+    let startY = 0;
+    let startedAtEdge = false;
+    let startEdgeSide: 'left' | 'right' | null = null;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        startedAtEdge = false;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('input, textarea, select, [data-no-swipe-back="true"]')) {
+        startedAtEdge = false;
+        return;
+      }
+      const touch = e.touches[0];
+      const w = window.innerWidth || 0;
+      const edgeThreshold = 28;
+      if (touch.clientX <= edgeThreshold) {
+        startedAtEdge = true;
+        startEdgeSide = 'left';
+        startX = touch.clientX;
+        startY = touch.clientY;
+      } else if (touch.clientX >= w - edgeThreshold) {
+        startedAtEdge = true;
+        startEdgeSide = 'right';
+        startX = touch.clientX;
+        startY = touch.clientY;
+      } else {
+        startedAtEdge = false;
+        startEdgeSide = null;
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (!startedAtEdge || !startEdgeSide || e.changedTouches.length !== 1) {
+        startedAtEdge = false;
+        return;
+      }
+      const touch = e.changedTouches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      startedAtEdge = false;
+
+      const isDecisiveHorizontal = Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 1.6;
+      const swipedInward =
+        (startEdgeSide === 'left' && dx > 72) || (startEdgeSide === 'right' && dx < -72);
+
+      if (isDecisiveHorizontal && swipedInward) {
+        handleMobileBackStep('swipe');
+      }
+      startEdgeSide = null;
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [handleMobileBackStep, isAuthLoading, requiresLogin]);
+
   const { lastFocusedInputRef } = useGlobalKeyboardSystem({
     enabled: !isAuthLoading && !requiresLogin,
     canAccessSection,
@@ -260,12 +510,12 @@ const AccountingApp: React.FC = () => {
     const handleSwMessage = (event: MessageEvent) => {
       const data = event.data;
       if (data && data.type === 'NAVIGATE_TAB' && VALID_TABS.includes(data.tab)) {
-        setActiveTab(data.tab as NavTab);
+        navigateToTab(data.tab as NavTab);
       }
     };
     navigator.serviceWorker.addEventListener('message', handleSwMessage);
     return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
-  }, []);
+  }, [navigateToTab]);
 
   // Ensure activeTab is always within user's authorized sections
   useEffect(() => {
@@ -299,7 +549,7 @@ const AccountingApp: React.FC = () => {
       void refreshUnread();
     };
     const handleOpenChatReport = () => {
-      setActiveTab('chat');
+      navigateToTab('chat');
     };
 
     if (!isAuthLoading && !requiresLogin) {
@@ -366,7 +616,7 @@ const AccountingApp: React.FC = () => {
       <button
         key={tab}
         type="button"
-        onClick={() => setActiveTab(tab)}
+        onClick={() => navigateToTab(tab)}
         className={`flex-1 flex flex-col items-center justify-center py-1 text-[9.5px] font-medium relative transition min-w-0 ${
           isActive ? 'text-[#0F5C52] font-semibold' : 'text-[#8A8A82]'
         }`}
@@ -834,7 +1084,7 @@ const AccountingApp: React.FC = () => {
           type={quickFinanceModalType}
           onClose={() => setQuickFinanceModalType(null)}
           onSubmittedForApproval={() => {
-            setActiveTab('finance');
+            navigateToTab('finance');
           }}
         />
       )}
@@ -876,6 +1126,15 @@ const AccountingApp: React.FC = () => {
         onClose={() => setIsShortcutsModalOpen(false)}
         onOpenCalculator={() => setIsCalculatorOpen(true)}
       />
+
+      {showExitHintToast && (
+        <div
+          role="status"
+          className="fixed bottom-16 lg:bottom-6 left-1/2 -translate-x-1/2 z-[120] px-4 py-2 rounded-xl bg-[#171717]/92 text-white text-xs font-semibold shadow-lg pointer-events-none whitespace-nowrap"
+        >
+          برای خروج از برنامه، یک‌بار دیگر دکمه بازگشت را بزنید
+        </div>
+      )}
     </div>
   );
 };
