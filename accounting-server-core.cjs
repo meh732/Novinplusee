@@ -25,7 +25,7 @@ const {
 const P = BigInt('0xe147e4d0a7c0b9ce2ea9eb836247d8c25814009762e2501e2f27b4566ccb876f');
 const Q = BigInt('0x70a3f26853e05ce71754f5c1b123ec612c0a004bb171280f1793da2b3665c3b7');
 const G = 4n;
-const Y = BigInt('0x2910df692ffd5dcd33b2ee9fe8cb3c2de4681db71803595241cd1e3ed6d1c962');
+const Y = BigInt('0xd986ffd003a69eaa5846cc0794194a91719095143993c54427be47cdad50826b');
 
 function sha256HexNode(str) {
   return crypto.createHash('sha256').update(String(str), 'utf8').digest('hex');

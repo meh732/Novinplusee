@@ -42,13 +42,13 @@ npm run package:server
 Run the following command in your server terminal as `root` (or with `sudo`):
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/meh732/accounting/main/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/meh732/Novinplusee/main/install.sh)
 ```
 
 or via `wget`:
 
 ```bash
-bash <(wget -qO- https://raw.githubusercontent.com/meh732/accounting/main/install.sh)
+bash <(wget -qO- https://raw.githubusercontent.com/meh732/Novinplusee/main/install.sh)
 ```
 
 ---
@@ -67,7 +67,7 @@ accounting
 ====================================================================
            Persian Accounting System - Linux CLI Manager            
 ====================================================================
-  Repository:  https://github.com/meh732/accounting.git
+  Repository:  https://github.com/meh732/Novinplusee.git
   App Path:    /var/www/accounting
   Backup Path: /var/backups/accounting
   Status:      ● Running (Active) on port 3000

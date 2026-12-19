@@ -6,7 +6,7 @@
 #   - Mandatory Pre-Update & Pre-Uninstall Backups (PostgreSQL .sql + .tar.gz)
 #   - Complete System Uninstall (systemd, Nginx, cron, SSL, firewall, app files)
 #   - Iran National-Intranet Resilient SSL (Hybrid Let's Encrypt + 10-Year Offline CA)
-# Repository: https://github.com/meh732/accounting.git
+# Repository: https://github.com/meh732/Novinplusee.git
 # ==============================================================================
 
 set -u
@@ -35,7 +35,7 @@ SSL_WATCHDOG_CRON="/etc/cron.d/accounting-ssl-watchdog"
 
 SERVICE_NAME="accounting"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
-GIT_REPO="https://github.com/meh732/accounting.git"
+GIT_REPO="https://github.com/meh732/Novinplusee.git"
 DEFAULT_PORT=3000
 BIN_PATH="/usr/local/bin/accounting"
 
@@ -980,7 +980,13 @@ install_app() {
     mkdir -p "$(dirname "${INSTALL_DIR}")"
     if [ -d "${INSTALL_DIR}/.git" ]; then
         echo -e "${BLUE}[INFO] Updating repository in ${INSTALL_DIR}...${NC}"
-        (cd "${INSTALL_DIR}" && git fetch --all && git reset --hard origin/main)
+        (
+            cd "${INSTALL_DIR}" &&
+            git remote set-url origin "${GIT_REPO}" &&
+            git fetch --all &&
+            DEFAULT_BRANCH=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}') &&
+            git reset --hard "origin/${DEFAULT_BRANCH:-main}"
+        )
     else
         local tmp_data=""
         if [ -d "${INSTALL_DIR}/data" ]; then
@@ -1066,7 +1072,13 @@ update_app() {
 
     echo -e "${BLUE}[UPDATE] Pulling latest code from GitHub...${NC}"
     if [ -d "${INSTALL_DIR}/.git" ]; then
-        (cd "${INSTALL_DIR}" && git fetch --all && git reset --hard origin/main)
+        (
+            cd "${INSTALL_DIR}" &&
+            git remote set-url origin "${GIT_REPO}" &&
+            git fetch --all &&
+            DEFAULT_BRANCH=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}') &&
+            git reset --hard "origin/${DEFAULT_BRANCH:-main}"
+        )
     else
         echo -e "${RED}[ERROR] ${INSTALL_DIR} is not a git repository.${NC}"
         [ -f "${tmp_env}" ] && mv -f "${tmp_env}" "${INSTALL_DIR}/.env"
