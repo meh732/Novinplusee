@@ -1,5 +1,5 @@
 // Service Worker for Persian Accounting PWA + Cartable Notifications
-const CACHE_NAME = 'meh-accounting-v2';
+const CACHE_NAME = 'meh-accounting-v3';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',

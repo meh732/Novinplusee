@@ -20,7 +20,7 @@ export const InitialFinancialYearModal: React.FC<InitialFinancialYearModalProps>
   // Extract current shamsi year as a smart default placeholder
   const currentShamsiYear = getCurrentShamsiDate().split('/')[0] || '1403';
 
-  const [companyName, setCompanyName] = useState(settings.companyName || 'حسابداری مه');
+  const [companyName, setCompanyName] = useState(settings.companyName || 'حسابداری مِه');
   const [year, setYear] = useState(currentShamsiYear);
   const [title, setTitle] = useState(`سال مالی ${currentShamsiYear} (فعال)`);
   const [startDate, setStartDate] = useState(`${currentShamsiYear}/01/01`);

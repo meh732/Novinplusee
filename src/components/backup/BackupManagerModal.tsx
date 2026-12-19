@@ -143,7 +143,7 @@ export const BackupManagerModal: React.FC<BackupManagerModalProps> = ({ onClose 
     setCloudLoading(true);
     try {
       await saveCloudBackupSnapshot({
-        companyName: settings.companyName || 'حسابداری مه',
+        companyName: settings.companyName || 'حسابداری مِه',
         financialYear: settings.financialYear || '1404',
         dbEngine: dbEngineInfo.dbEngine || 'postgresql-embedded',
         dbVersion: dbEngineInfo.version || 1,

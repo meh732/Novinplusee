@@ -59,7 +59,7 @@ export const SettingsView: React.FC = () => {
     refreshServerDiagnostics,
   } = useAccounting();
 
-  const [companyName, setCompanyName] = useState(settings.companyName || 'حسابداری مه');
+  const [companyName, setCompanyName] = useState(settings.companyName || 'حسابداری مِه');
   const [tagline, setTagline] = useState(settings.tagline || 'سامانه یکپارچه و استاندارد مالی و بازرگانی');
   const [financialYear, setFinancialYear] = useState(settings.financialYear || '1403');
   const [currency, setCurrency] = useState(settings.currency);
@@ -129,7 +129,7 @@ export const SettingsView: React.FC = () => {
 
   // Sync local form state when central server settings are loaded or updated
   useEffect(() => {
-    setCompanyName(settings.companyName || 'حسابداری مه');
+    setCompanyName(settings.companyName || 'حسابداری مِه');
     setTagline(settings.tagline || 'سامانه یکپارچه و استاندارد مالی و بازرگانی');
     setFinancialYear(settings.financialYear || '1403');
     setCurrency(settings.currency);

@@ -4,7 +4,7 @@
  */
 
 const defaultCompanySettings = {
-  companyName: 'حسابداری مه',
+  companyName: 'حسابداری مِه',
   financialYear: '',
   tagline: 'سامانه یکپارچه و استاندارد مالی و بازرگانی',
   economicCode: '',

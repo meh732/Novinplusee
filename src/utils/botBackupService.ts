@@ -265,7 +265,7 @@ export function buildBlindBijakText(dispatchOrder: DispatchOrder, companyName: s
 
   return (
     `📋 بیجک خروج انبار (رسید بدون فی)\n` +
-    `🏢 ${companyName || 'حسابداری مه'}\n` +
+    `🏢 ${companyName || 'حسابداری مِه'}\n` +
     `🔢 شماره حواله/بیجک: #${dispatchOrder.dispatchNumber}\n` +
     `📅 تاریخ: ${dispatchOrder.date}\n` +
     `👤 مشتری / گیرنده: ${dispatchOrder.contactName}\n` +
@@ -342,7 +342,7 @@ export function buildBlindBijakHtml(dispatchOrder: DispatchOrder, companyName: s
   <div class="box">
     <div class="hdr">
       <div>
-        <h2 style="margin:0">${escapeHtml(companyName || 'حسابداری مه')} — بیجک خروج انبار</h2>
+        <h2 style="margin:0">${escapeHtml(companyName || 'حسابداری مِه')} — بیجک خروج انبار</h2>
         <div style="font-size:13px;color:#475569;margin-top:4px;">شماره حواله: <strong>#${dispatchOrder.dispatchNumber}</strong> | تاریخ: ${escapeHtml(dispatchOrder.date)}</div>
       </div>
       <span class="badge">رسید بدون فی (ویژه انبار)</span>
@@ -478,7 +478,7 @@ export function buildFinalInvoiceHtml(
   <div class="sheet">
     <div class="hdr">
       <div>
-        <h2 style="margin:0;">${escapeHtml(settings.companyName || 'حسابداری مه')}</h2>
+        <h2 style="margin:0;">${escapeHtml(settings.companyName || 'حسابداری مِه')}</h2>
         <div style="font-size:12px;color:#475569;margin-top:4px;">${escapeHtml(settings.tagline || '')} | تلفن: ${escapeHtml(settings.phone || settings.mobile || '-')}</div>
       </div>
       <div style="text-align:left;">
@@ -529,7 +529,7 @@ export function buildFinalInvoiceBotCaption(invoice: Invoice, settings: CompanyS
 
   return (
     `🧾 فاکتور فروش نهایی #${invoice.invoiceNumber}\n` +
-    `🏢 ${settings.companyName || 'حسابداری مه'}\n` +
+    `🏢 ${settings.companyName || 'حسابداری مِه'}\n` +
     `👤 مشتری گرامی: ${invoice.contactName}\n` +
     `📅 تاریخ: ${invoice.date}` +
     `${invoice.dispatchNumber ? ` | بیجک انبار #${invoice.dispatchNumber}` : ''}\n` +
@@ -618,7 +618,7 @@ export function buildChequeDueAlertCaption(
 
   return (
     `${stageBadge}\n` +
-    `🏢 ${companyName || 'حسابداری مه'}\n` +
+    `🏢 ${companyName || 'حسابداری مِه'}\n` +
     `────────────────────\n` +
     `📌 نوع چک: ${isReceive ? 'چک دریافتی از مشتری' : 'چک صادره کارفرما (پرداختی)'}\n` +
     `👤 طرف‌حساب: ${cheque.contactName}\n` +
@@ -730,7 +730,7 @@ export async function dispatchDebtorsCreditorsToBots(
 
   const caption =
     `📊 ${modeTitle}\n` +
-    `🏢 ${params.companyName || 'حسابداری مه'}\n` +
+    `🏢 ${params.companyName || 'حسابداری مِه'}\n` +
     `📅 تاریخ: ${params.dateStr}\n` +
     `────────────────────\n` +
     `🟢 جمع کل بدهکاران (مطالبات ما): ${formatNum(params.totalDebtors)} ${params.currency}\n` +

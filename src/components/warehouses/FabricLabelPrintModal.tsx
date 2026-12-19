@@ -86,7 +86,7 @@ export const FabricLabelPrintModal: React.FC<FabricLabelPrintModalProps> = ({
                   <div className="flex-1 min-w-0 space-y-1.5 text-right">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1">
                       <span className="text-[11px] font-bold text-slate-600 truncate">
-                        {settings.companyName || 'حسابداری مه'}
+                        {settings.companyName || 'حسابداری مِه'}
                       </span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#171717] text-white flex items-center gap-1 shrink-0">
                         <Tag className="w-2.5 h-2.5" />

@@ -371,7 +371,7 @@ export const UsersAndAuditView: React.FC = () => {
         {
           sheetName: 'عملکرد کاربران',
           reportTitle: 'گزارش جامع عملکرد کاربران سامانه',
-          companyName: settings.companyName || 'حسابداری مه',
+          companyName: settings.companyName || 'حسابداری مِه',
           subtitle: `تاریخ استخراج: ${getCurrentShamsiDate()}`,
           columns: [
             { header: 'تاریخ', key: 'shamsiDate', width: 13 },
@@ -401,7 +401,7 @@ export const UsersAndAuditView: React.FC = () => {
   const handleExportAuditPdf = () => {
     exportStructuredPdf({
       reportTitle: 'گزارش عملکرد و رویدادهای کاربران',
-      companyName: settings.companyName || 'حسابداری مه',
+      companyName: settings.companyName || 'حسابداری مِه',
       subtitle: `تاریخ چاپ: ${getCurrentShamsiDate()} | تعداد ردیف: ${auditLogs.length}`,
       landscape: true,
       columns: [

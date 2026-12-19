@@ -107,7 +107,7 @@ export function generatePostgresSqlDump(snapshot: PostgresBackupSnapshotData): s
   const consumedBarcodes = snapshot.consumedBarcodes || [];
   const exportDate = snapshot.exportDate || new Date().toISOString();
   const shamsiDate = snapshot.shamsiDate || '';
-  const companyName = snapshot.settings?.companyName || 'حسابداری مه';
+  const companyName = snapshot.settings?.companyName || 'حسابداری مِه';
 
   const settingsWithMeta = {
     ...(snapshot.settings || {}),

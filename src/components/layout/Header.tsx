@@ -240,9 +240,12 @@ export const Header: React.FC<HeaderProps> = ({
                 </button>
               </div>
             )}
-            <h1 className="font-bold text-[#171717] text-xs sm:text-[13px] truncate max-w-[140px] sm:max-w-[210px]">
+            <h1 className="hidden sm:block font-bold text-[#171717] text-xs sm:text-[13px] truncate max-w-[160px] sm:max-w-[210px]">
               {settings.companyName || 'حسابداری مِه'}
             </h1>
+            <span className="sm:hidden font-bold text-[#171717] text-xs truncate max-w-[110px]">
+              {NAV_TAB_LABELS[activeTab]}
+            </span>
             <span className="hidden md:inline text-[#D4D4CC] text-xs" aria-hidden="true">/</span>
             <span className="hidden md:inline text-[11px] font-medium text-[#5C5C57] whitespace-nowrap">
               {NAV_TAB_LABELS[activeTab]}

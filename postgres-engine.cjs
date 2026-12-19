@@ -204,7 +204,7 @@ function sqlNumNode(val) {
 }
 
 function buildPostgresSqlDumpFromSnapshot(snapshot) {
-  const companyName = String(snapshot.settings?.companyName || 'حسابداری مه').replace(/[\r\n]/g, ' ');
+  const companyName = String(snapshot.settings?.companyName || 'حسابداری مِه').replace(/[\r\n]/g, ' ');
   const nowIso = new Date().toISOString();
   const lines = [
     '-- ============================================================================',
@@ -453,7 +453,7 @@ function generateDeterministicServerId() {
 
 function getDefaultSettings() {
   return {
-    companyName: 'حسابداری مه',
+    companyName: 'حسابداری مِه',
     financialYear: '',
     tagline: 'سامانه یکپارچه و استاندارد مالی و بازرگانی',
     economicCode: '',
@@ -1961,8 +1961,8 @@ class UnifiedPostgresEngine {
     const finalPayload = isSqlPayload ? jsonPayload : await this.generateSqlBackup();
     const finalSizeKb = Number((Buffer.byteLength(finalPayload, 'utf8') / 1024).toFixed(1));
     const fileName = `backup_${safeCompany}_${new Date().toISOString().slice(0, 10)}.sql`;
-    const caption = `🛡️ پشتیبان کامل PostgreSQL (.sql) سیستم حسابداری مه\n🏢 فروشگاه/شرکت: ${
-      companyName || 'حسابداری مه'
+    const caption = `🛡️ پشتیبان کامل PostgreSQL (.sql) سیستم حسابداری مِه\n🏢 فروشگاه/شرکت: ${
+      companyName || 'حسابداری مِه'
     }\n📅 تاریخ: ${new Date().toLocaleDateString('fa-IR')}\n⏰ ساعت: ${new Date().toLocaleTimeString(
       'fa-IR'
     )}\n🔢 نسخه دیتابیس: v${versionInfo.version}\n💾 حجم فایل SQL: ${finalSizeKb} KB`;
@@ -2120,7 +2120,7 @@ class UnifiedPostgresEngine {
         const exportPayload = buildPostgresSqlDumpFromSnapshot(db);
 
         let anyDispatched = false;
-        const companyName = db.settings?.companyName || 'حسابداری مه';
+        const companyName = db.settings?.companyName || 'حسابداری مِه';
 
         if (botCfg.telegramEnabled && botCfg.telegramBotToken?.trim()) {
           const ids = String(botCfg.telegramAdminChatIds || '')
@@ -2240,7 +2240,7 @@ class UnifiedPostgresEngine {
     const totalProducts = (db.products || []).length;
 
     return {
-      companyName: db.settings?.companyName || 'حسابداری مه',
+      companyName: db.settings?.companyName || 'حسابداری مِه',
       currency,
       version: db.version,
       cashBalance,

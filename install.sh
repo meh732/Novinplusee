@@ -1075,6 +1075,66 @@ update_app() {
         return 1
     fi
 
+    # Ask user BEFORE starting backup/update whether to use default or a custom GitHub link
+    local current_origin=""
+    if [ -d "${INSTALL_DIR}/.git" ]; then
+        current_origin=$(git -C "${INSTALL_DIR}" remote get-url origin 2>/dev/null || true)
+    fi
+    local default_repo="${GIT_REPO}"
+    if [ -n "${current_origin}" ] && [ "${current_origin}" != "${GIT_REPO}" ]; then
+        echo -e "\n${YELLOW}Current saved origin:${NC} ${current_origin}"
+        echo -e "${DIM}Built-in default repo:${NC} ${GIT_REPO}"
+    fi
+
+    echo -e "\n${WHITE}Select GitHub repository source for update:${NC}"
+    echo -e "  ${GREEN}1)${NC} Default GitHub repository (${default_repo})"
+    if [ -n "${current_origin}" ] && [ "${current_origin}" != "${default_repo}" ]; then
+        echo -e "  ${GREEN}2)${NC} Current saved repository (${current_origin})"
+        echo -e "  ${CYAN}3)${NC} Enter a new custom GitHub link"
+    else
+        echo -e "  ${CYAN}2)${NC} Enter a new custom GitHub link"
+    fi
+
+    local target_repo="${default_repo}"
+    local repo_choice=""
+    if [ -n "${current_origin}" ] && [ "${current_origin}" != "${default_repo}" ]; then
+        read_input "Choose source [1-3] (default 2): " repo_choice "2"
+        if [ "${repo_choice}" = "2" ]; then
+            target_repo="${current_origin}"
+        elif [ "${repo_choice}" = "3" ]; then
+            repo_choice="custom"
+        else
+            target_repo="${default_repo}"
+        fi
+    else
+        read_input "Choose source [1-2] (default 1): " repo_choice "1"
+        if [ "${repo_choice}" = "2" ]; then
+            repo_choice="custom"
+        else
+            target_repo="${default_repo}"
+        fi
+    fi
+
+    if [ "${repo_choice}" = "custom" ]; then
+        local custom_repo=""
+        while true; do
+            read_input "Enter new GitHub repository URL (https://github.com/user/repo.git): " custom_repo ""
+            custom_repo=$(printf '%s' "${custom_repo}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            if [ -z "${custom_repo}" ]; then
+                echo -e "${YELLOW}[INFO] Empty URL — update cancelled.${NC}"
+                return 0
+            fi
+            if [[ "${custom_repo}" =~ ^https?://[A-Za-z0-9._-]+(:[0-9]+)?/[A-Za-z0-9._/@-]+$ ]]; then
+                target_repo="${custom_repo}"
+                break
+            else
+                echo -e "${RED}[ERROR] Invalid repository URL. Must start with https:// or http:// and contain no spaces or special shell characters.${NC}"
+            fi
+        done
+    fi
+
+    echo -e "${BLUE}[INFO] Update source selected:${NC} ${target_repo}"
+
     # MANDATORY PRE-UPDATE BACKUP
     if ! create_full_backup "pre_update"; then
         echo -e "${RED}[ERROR] Mandatory pre-update backup failed. Update aborted to protect your data.${NC}"
@@ -1088,15 +1148,20 @@ update_app() {
     local tmp_env="/tmp/accounting_env_$(date +%s)"
     [ -f "${INSTALL_DIR}/.env" ] && cp -a "${INSTALL_DIR}/.env" "${tmp_env}"
 
-    echo -e "${BLUE}[UPDATE] Pulling latest code from GitHub...${NC}"
+    echo -e "${BLUE}[UPDATE] Pulling latest code from ${target_repo}...${NC}"
     if [ -d "${INSTALL_DIR}/.git" ]; then
-        (
+        if ! (
             cd "${INSTALL_DIR}" &&
-            git remote set-url origin "${GIT_REPO}" &&
+            git remote set-url origin "${target_repo}" &&
             git fetch --all &&
             DEFAULT_BRANCH=$(git remote show origin 2>/dev/null | awk '/HEAD branch/ {print $NF}') &&
             git reset --hard "origin/${DEFAULT_BRANCH:-main}"
-        )
+        ); then
+            echo -e "${RED}[ERROR] Failed to pull code from ${target_repo}. Restoring service...${NC}"
+            [ -f "${tmp_env}" ] && mv -f "${tmp_env}" "${INSTALL_DIR}/.env" && chmod 600 "${INSTALL_DIR}/.env"
+            systemctl start "${SERVICE_NAME}" 2>/dev/null || true
+            return 1
+        fi
     else
         echo -e "${RED}[ERROR] ${INSTALL_DIR} is not a git repository.${NC}"
         [ -f "${tmp_env}" ] && mv -f "${tmp_env}" "${INSTALL_DIR}/.env"

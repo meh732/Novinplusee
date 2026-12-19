@@ -146,7 +146,7 @@ export async function saveCloudBackupSnapshot(params: {
   try {
     const existingWs = await getDoc(wsRef);
     const wsFields = {
-      companyName: String(params.companyName || 'حسابداری مه').slice(0, 200),
+      companyName: String(params.companyName || 'حسابداری مِه').slice(0, 200),
       financialYear: String(params.financialYear || '1404').slice(0, 32),
       dbEngine: String(params.dbEngine || 'postgresql-embedded').slice(0, 64),
       dbVersion: Math.max(1, Math.floor(Number(params.dbVersion) || 1)),
@@ -174,7 +174,7 @@ export async function saveCloudBackupSnapshot(params: {
     await setDoc(doc(db, 'workspaces', workspaceId, 'snapshots', snapshotId), {
       workspaceId,
       ownerUid: cleanUid,
-      companyName: String(params.companyName || 'حسابداری مه').slice(0, 200),
+      companyName: String(params.companyName || 'حسابداری مِه').slice(0, 200),
       shamsiDate: String(params.shamsiDate || '1404/01/01').slice(0, 64),
       dbVersion: Math.max(1, Math.floor(Number(params.dbVersion) || 1)),
       counts: params.counts,

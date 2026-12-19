@@ -536,12 +536,21 @@ const STORAGE_KEYS = {
 
 const AccountingContext = createContext<AccountingContextType | undefined>(undefined);
 
+const normalizeLegacyMehSettings = (raw: CompanySettings): CompanySettings => {
+  if (!raw || typeof raw !== 'object') return raw;
+  const legacyName = typeof raw.companyName === 'string' ? raw.companyName : '';
+  if (!legacyName) return raw;
+  const fixed = legacyName.split('م\u064eه').join('م\u0650ه');
+  if (fixed === legacyName) return raw;
+  return { ...raw, companyName: fixed };
+};
+
 export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // 1. Settings
   const [settings, setSettings] = useState<CompanySettings>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      return saved ? JSON.parse(saved) : defaultCompanySettings;
+      return saved ? normalizeLegacyMehSettings(JSON.parse(saved)) : defaultCompanySettings;
     } catch {
       return defaultCompanySettings;
     }
@@ -1000,7 +1009,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const sendTestOsNotification = async (): Promise<boolean> => {
     playCartableNotificationChime();
     const sent = await dispatchNativeOsNotification({
-      title: 'اعلان کارتابل حسابداری مه',
+      title: 'اعلان کارتابل حسابداری مِه',
       body: 'سیستم نوتیفیکیشن کارتابل انبار و تایید پرداخت مدیریت با موفقیت فعال است.',
       tag: 'meh-test-notification',
       targetTab: 'finance',
@@ -1059,7 +1068,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!serverDb || typeof serverDb !== 'object') return;
     isApplyingRemoteUpdateRef.current = true;
 
-    if (serverDb.settings) setSettings(serverDb.settings);
+    if (serverDb.settings) setSettings(normalizeLegacyMehSettings(serverDb.settings));
     if (serverDb.accounts && Array.isArray(serverDb.accounts) && serverDb.accounts.length > 0) {
       setChartOfAccounts(serverDb.accounts);
     }
@@ -4706,7 +4715,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         baleAdminChatIds: config.baleAdminChatIds,
       },
       payload,
-      settings.companyName || 'حسابداری مه'
+      settings.companyName || 'حسابداری مِه'
     );
 
     // Update lastSentTimestamp in settings
@@ -5315,7 +5324,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const d = parsed.data;
     forceReplaceRef.current = true;
-    if (d.settings && Object.keys(d.settings).length > 0) setSettings(d.settings);
+    if (d.settings && Object.keys(d.settings).length > 0) setSettings(normalizeLegacyMehSettings(d.settings));
     if (d.chartOfAccounts.length > 0) setChartOfAccounts(d.chartOfAccounts);
     setContacts(d.contacts);
     setBankAccounts(d.bankAccounts);
@@ -5354,7 +5363,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const categoriesList = parsed.productCategories || parsed.categories;
       if (parsed && typeof parsed === 'object' && (accountsList || parsed.invoices || parsed.contacts)) {
         forceReplaceRef.current = true;
-        if (parsed.settings) setSettings(parsed.settings);
+        if (parsed.settings) setSettings(normalizeLegacyMehSettings(parsed.settings));
         if (Array.isArray(accountsList) && accountsList.length > 0) setChartOfAccounts(accountsList);
         if (Array.isArray(parsed.contacts)) setContacts(parsed.contacts);
         if (Array.isArray(parsed.bankAccounts)) setBankAccounts(parsed.bankAccounts);
@@ -6421,7 +6430,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           baleWarehouseChatIds: settings.botBackup.baleWarehouseChatIds,
         },
         newOrder,
-        settings.companyName || 'حسابداری مه'
+        settings.companyName || 'حسابداری مِه'
       );
 
       if (botResults.some((r) => r.success)) {
@@ -7096,7 +7105,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         baleWarehouseChatIds: settings.botBackup.baleWarehouseChatIds,
       },
       order,
-      settings.companyName || 'حسابداری مه'
+      settings.companyName || 'حسابداری مِه'
     );
     if (results.some((r) => r.success)) {
       setDispatchOrders((prev) =>
