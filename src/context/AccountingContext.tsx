@@ -2536,7 +2536,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           let maxBack = prev.reduce((m, c) => {
             const n = parseInt(String(c.backNumber || '').replace(/[^0-9]/g, ''), 10);
             return Number.isFinite(n) && n > m ? n : m;
-          }, 100);
+          }, 1000);
           const numbered = newChequeRecords.map((c) => {
             maxBack += 1;
             return { ...c, backNumber: String(maxBack) };
@@ -2940,9 +2940,20 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       sourceAccountTitle: chqData.sourceAccountTitle,
     });
 
+    const autoBackNumber = (() => {
+      const existing = chqData.backNumber?.trim();
+      if (existing) return existing;
+      const maxBack = cheques.reduce((m, c) => {
+        const n = parseInt(String(c.backNumber || '').replace(/[^0-9]/g, ''), 10);
+        return Number.isFinite(n) && n > m ? n : m;
+      }, 1000);
+      return String(maxBack + 1);
+    })();
+
     const createdCheque: ChequeRecord = {
       ...chqData,
       id: chqId,
+      backNumber: autoBackNumber,
       sourceAccountCode: originAccount.accountCode,
       sourceAccountTitle: originAccount.accountTitle,
       createdAt: getCurrentShamsiDate(),
@@ -4002,7 +4013,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         createdTx.voucherId = autoVch.id;
         setVouchers((prev) => [autoVch, ...prev]);
       } else if (createdTx.type === 'transfer') {
-        // انتقال داخلی: بدهکار حساب مقصد | بستانکار حساب مبدا
+        // انتقال داخلی: بدهکار حساب مقصد | بستانکار حساب مبدا (تفکیک دقیق صندوق ۱۰۱۰۱ / کارتخوان ۱۰۱۰۴ / بانک ۱۰۱۰۲)
+        const destAcc = bankAccounts.find((b) => b.id === createdTx.destinationAccountId);
+        const srcAcc = bankAccounts.find((b) => b.id === createdTx.sourceAccountId);
+        const resolveTreasuryAccount = (acc?: BankAccount) => {
+          if (acc?.type === 'cash') return { code: '10101', title: 'صندوق‌ها' };
+          if (acc?.type === 'pos') return { code: '10104', title: 'دستگاه‌های کارتخوان (POS)' };
+          return { code: '10102', title: 'حساب‌های بانکی ریالی' };
+        };
+        const destGl = resolveTreasuryAccount(destAcc);
+        const srcGl = resolveTreasuryAccount(srcAcc);
+
         const autoVch: JournalVoucher = {
           id: `vch-tx-trf-${Date.now()}`,
           voucherNumber: nextVoucherNo,
@@ -4012,8 +4033,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           items: [
             {
               id: `vi-tx-trf-deb-${Date.now()}`,
-              accountCode: '10102',
-              accountTitle: 'حساب‌های بانکی و صندوق',
+              accountCode: destGl.code,
+              accountTitle: destGl.title,
               tafsiliId: createdTx.destinationAccountId,
               tafsiliTitle: createdTx.destinationAccountTitle || 'حساب مقصد',
               description: `واریز انتقالی از ${createdTx.sourceAccountTitle}${createdTx.trackingNumber ? ' (پیگیری: ' + createdTx.trackingNumber + ')' : ''}`,
@@ -4022,8 +4043,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
             {
               id: `vi-tx-trf-crd-${Date.now()}`,
-              accountCode: '10102',
-              accountTitle: 'حساب‌های بانکی و صندوق',
+              accountCode: srcGl.code,
+              accountTitle: srcGl.title,
               tafsiliId: createdTx.sourceAccountId,
               tafsiliTitle: createdTx.sourceAccountTitle || 'حساب مبدا',
               description: `برداشت بابت انتقال به ${createdTx.destinationAccountTitle}`,

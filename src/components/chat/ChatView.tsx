@@ -47,6 +47,30 @@ interface ChatViewProps {
 const ALLOWED_ACCEPT =
   '.png,.jpg,.jpeg,.webp,.gif,.pdf,.csv,.txt,.json,.xlsx,.xls,image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel';
 
+const EXTENSION_MIME_MAP: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  json: 'application/json',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+};
+
+function inferSafeFileMime(fileName: string, rawType: string): string {
+  const normalized = String(rawType || '').toLowerCase().trim();
+  if (normalized === 'image/jpg') return 'image/jpeg';
+  if (normalized && normalized !== 'application/octet-stream') {
+    return normalized;
+  }
+  const ext = String(fileName || '').split('.').pop()?.toLowerCase().trim() || '';
+  return EXTENSION_MIME_MAP[ext] || normalized || 'application/octet-stream';
+}
+
 const ROLE_LABELS: Record<string, string> = {
   admin: 'مدیر کل',
   manager: 'مدیر',
@@ -101,6 +125,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
   const [reportEntityId, setReportEntityId] = useState<string>('');
   const [reportHidePrices, setReportHidePrices] = useState(false);
   const [reportNote, setReportNote] = useState('');
+  const [reportTargetThreadId, setReportTargetThreadId] = useState<string>('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -360,10 +385,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
       showError('حجم فایل نباید بیشتر از ۳ مگابایت باشد.');
       return;
     }
+    const resolvedMime = inferSafeFileMime(picked.name, picked.type);
     const reader = new FileReader();
     reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      if (!dataUrl) return;
+      const rawDataUrl = String(reader.result || '');
+      const commaIdx = rawDataUrl.indexOf(',');
+      if (!rawDataUrl || commaIdx === -1) return;
+      const base64Part = rawDataUrl.slice(commaIdx + 1);
+      const dataUrl = `data:${resolvedMime};base64,${base64Part}`;
       setSending(true);
       try {
         const res = await fetch(
@@ -377,7 +406,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
               attachment: {
                 attachmentType: 'file',
                 fileName: picked.name,
-                mimeType: picked.type || 'application/octet-stream',
+                mimeType: resolvedMime,
                 sizeBytes: picked.size,
                 dataUrl,
               },
@@ -411,9 +440,18 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
     });
   }, [selectedReportType, reportEntityId, reportHidePrices, accounting]);
 
+  const effectiveReportThreadId =
+    (reportTargetThreadId && threads.some((t) => t.id === reportTargetThreadId)
+      ? reportTargetThreadId
+      : null) ||
+    selectedThreadId ||
+    threads[0]?.id ||
+    null;
+
   const handleSendReport = async () => {
-    if (!selectedThreadId) {
-      showError('ابتدا یک گفتگوی مستقیم یا گروه را انتخاب کنید.');
+    const targetThreadId = effectiveReportThreadId;
+    if (!targetThreadId) {
+      showError('ابتدا یک گفتگوی مستقیم یا گروه ایجاد و انتخاب کنید.');
       return;
     }
     if (!liveReportPreview) {
@@ -423,7 +461,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
     setSending(true);
     try {
       const res = await fetch(
-        getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThreadId)}/messages`),
+        getApiUrl(`/api/chat/threads/${encodeURIComponent(targetThreadId)}/messages`),
         {
           method: 'POST',
           headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -440,10 +478,18 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
         return;
       }
       setReportNote('');
+      setReportTargetThreadId('');
       setShowReportPickerModal(false);
-      setMessages((prev) =>
-        prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
-      );
+      if (targetThreadId !== selectedThreadId) {
+        setSelectedThreadId(targetThreadId);
+        setMobileShowThread(true);
+        void fetchMessages(targetThreadId, false);
+      } else {
+        setMobileShowThread(true);
+        setMessages((prev) =>
+          prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
+        );
+      }
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 40);
       void fetchThreads();
     } catch {
@@ -459,10 +505,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
         method: 'DELETE',
         headers: getAuthHeaders(),
       });
-      if (res.ok) {
-        setMessages((prev) => prev.filter((m) => m.id !== msgId));
-        void fetchThreads();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.ok === false) {
+        showError(data?.error || 'امکان حذف این پیام وجود ندارد.');
+        return;
       }
+      setMessages((prev) => prev.filter((m) => m.id !== msgId));
+      void fetchThreads();
     } catch {
       showError('خطا در حذف پیام.');
     }
@@ -470,56 +519,97 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
 
   const handleUpdateGroup = async () => {
     if (!selectedThread) return;
-    if (manageGroupTitle.trim().length >= 2 && manageGroupTitle.trim() !== selectedThread.title) {
-      await fetch(getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThread.id)}`), {
-        method: 'PUT',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ title: manageGroupTitle.trim() }),
-      });
+    try {
+      if (manageGroupTitle.trim().length >= 2 && manageGroupTitle.trim() !== selectedThread.title) {
+        const res = await fetch(
+          getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThread.id)}`),
+          {
+            method: 'PUT',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ title: manageGroupTitle.trim() }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          showError(data?.error || 'به‌روزرسانی عنوان گروه ناموفق بود.');
+          return;
+        }
+      }
+      if (manageAddUserIds.length > 0) {
+        const res = await fetch(
+          getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThread.id)}/members`),
+          {
+            method: 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ memberIds: manageAddUserIds }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          showError(data?.error || 'افزودن عضو جدید به گروه ناموفق بود.');
+          return;
+        }
+      }
+      setManageAddUserIds([]);
+      setShowGroupManageModal(false);
+      void fetchThreads();
+      void fetchMessages(selectedThread.id, false);
+    } catch {
+      showError('خطا در ذخیره تغییرات گروه.');
     }
-    if (manageAddUserIds.length > 0) {
-      await fetch(getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThread.id)}/members`), {
-        method: 'POST',
-        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ memberIds: manageAddUserIds }),
-      });
-    }
-    setManageAddUserIds([]);
-    setShowGroupManageModal(false);
-    void fetchThreads();
-    void fetchMessages(selectedThread.id, false);
   };
 
   const handleLeaveOrRemoveMember = async (targetUserId: string) => {
     if (!selectedThread) return;
-    await fetch(
-      getApiUrl(
-        `/api/chat/threads/${encodeURIComponent(selectedThread.id)}/members/${encodeURIComponent(
-          targetUserId
-        )}`
-      ),
-      { method: 'DELETE', headers: getAuthHeaders() }
-    );
-    if (targetUserId === currentUser?.id) {
-      setShowGroupManageModal(false);
-      setSelectedThreadId(null);
-      setMessages([]);
-      setMobileShowThread(false);
+    try {
+      const res = await fetch(
+        getApiUrl(
+          `/api/chat/threads/${encodeURIComponent(selectedThread.id)}/members/${encodeURIComponent(
+            targetUserId
+          )}`
+        ),
+        { method: 'DELETE', headers: getAuthHeaders() }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        showError(data?.error || 'خطا در حذف یا خروج عضو از گروه.');
+        return;
+      }
+      if (targetUserId === currentUser?.id) {
+        setShowGroupManageModal(false);
+        setSelectedThreadId(null);
+        setMessages([]);
+        setMobileShowThread(false);
+      }
+      void fetchThreads();
+    } catch {
+      showError('خطا در ارتباط با سرور هنگام تغییر اعضای گروه.');
     }
-    void fetchThreads();
   };
 
   const handleDeleteGroup = async () => {
     if (!selectedThread) return;
-    await fetch(getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThread.id)}`), {
-      method: 'DELETE',
-      headers: getAuthHeaders(),
-    });
-    setShowGroupManageModal(false);
-    setSelectedThreadId(null);
-    setMessages([]);
-    setMobileShowThread(false);
-    void fetchThreads();
+    try {
+      const res = await fetch(
+        getApiUrl(`/api/chat/threads/${encodeURIComponent(selectedThread.id)}`),
+        {
+          method: 'DELETE',
+          headers: getAuthHeaders(),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        showError(data?.error || 'حذف گروه ناموفق بود.');
+        return;
+      }
+      setShowGroupManageModal(false);
+      setSelectedThreadId(null);
+      setMessages([]);
+      setMobileShowThread(false);
+      void fetchThreads();
+    } catch {
+      showError('خطا در حذف گروه.');
+    }
   };
 
   const filteredThreads = useMemo(() => {
@@ -1260,6 +1350,40 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
             </div>
 
             <div className="p-4 overflow-y-auto flex-1 space-y-3 text-xs">
+              <div className="p-2.5 bg-[#FBFBF9] border border-[#E5E5DF] rounded-xl">
+                <label className="block font-semibold text-[#171717] mb-1">
+                  مقصد ارسال (پی‌وی یا گروه)
+                </label>
+                {threads.length > 0 ? (
+                  <select
+                    value={effectiveReportThreadId || ''}
+                    onChange={(e) => setReportTargetThreadId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-[#E5E5DF] rounded-lg text-xs font-medium text-[#171717]"
+                  >
+                    {threads.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.type === 'group' ? 'گروه: ' : 'پی‌وی: '}
+                        {t.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8A5A17] bg-[#FDF6E7] border border-[#F0D9A6] rounded-lg px-3 py-2">
+                    <span>هنوز هیچ گفتگو یا گروهی ندارید؛ ابتدا یک پی‌وی یا گروه بسازید.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowReportPickerModal(false);
+                        setShowNewDirectModal(true);
+                      }}
+                      className="px-2.5 py-1 bg-[#0F5C52] text-white rounded-md font-semibold shrink-0"
+                    >
+                      شروع پی‌وی جدید
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {CHAT_REPORT_CATALOG.map((item) => {
                   const active = selectedReportType === item.id;
@@ -1387,12 +1511,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUnreadCountChange }) => {
               </button>
               <button
                 type="button"
-                disabled={sending || !liveReportPreview || !selectedThreadId}
+                disabled={sending || !liveReportPreview || !effectiveReportThreadId}
                 onClick={handleSendReport}
                 className="px-4 py-2 bg-[#0F5C52] hover:bg-[#0B463E] disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>{selectedThreadId ? 'ارسال گزارش در گفتگو' : 'ابتدا یک گفتگو باز کنید'}</span>
+                <span>
+                  {effectiveReportThreadId ? 'ارسال گزارش در گفتگو' : 'ابتدا یک گفتگو ایجاد کنید'}
+                </span>
               </button>
             </div>
           </div>

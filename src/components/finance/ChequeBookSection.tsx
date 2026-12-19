@@ -29,6 +29,9 @@ import {
   ListChecks,
   CornerDownLeft,
   Calendar,
+  Hash,
+  User,
+  Filter,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { ChequeRecord, ChequeStatus } from '../../types/accounting';
@@ -88,6 +91,40 @@ const BOUNCE_PRESETS = [
   'مسدودی حساب',
 ];
 
+type QuickEntryMode = 'chequeNumber' | 'backNumber' | 'bank' | 'contact';
+
+const QUICK_ENTRY_MODES: {
+  id: QuickEntryMode;
+  label: string;
+  placeholder: string;
+  dir: 'ltr' | 'rtl';
+}[] = [
+  {
+    id: 'chequeNumber',
+    label: 'شماره چک',
+    placeholder: 'شماره چک را بزنید و Space بزنید (مثلاً: 885521)',
+    dir: 'ltr',
+  },
+  {
+    id: 'backNumber',
+    label: 'پشت‌نمره',
+    placeholder: 'پشت‌نمره چک را بزنید و Space بزنید (مثلاً: 1001)',
+    dir: 'ltr',
+  },
+  {
+    id: 'bank',
+    label: 'بانک (دسته‌بندی)',
+    placeholder: 'نام بانک را بزنید (مثلاً: سامان، ملت) یا از دسته‌ها سوا کنید',
+    dir: 'rtl',
+  },
+  {
+    id: 'contact',
+    label: 'طرف‌حساب',
+    placeholder: 'نام مشتری / طرف‌حساب را بزنید و Space یا کلیک انتخاب کنید',
+    dir: 'rtl',
+  },
+];
+
 export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
   initialScope = 'all',
   searchQuery = '',
@@ -116,14 +153,19 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
   const [sortBy, setSortBy] = useState<ChequeSortField>('dueDate');
   const [sortDir, setSortDir] = useState<ChequeSortDirection>('asc');
 
-  // Holoo-Style Multi-Select Queue & Rapid Sequential Number Entry
+  // Holoo-Style Multi-Select Queue & Rapid Sequential Entry (ChequeNo / BackNo / Bank / Contact)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [quickEntryMode, setQuickEntryMode] = useState<QuickEntryMode>('chequeNumber');
   const [quickEntryInput, setQuickEntryInput] = useState('');
+  const [quickDropdownOpen, setQuickDropdownOpen] = useState(false);
+  const [quickHighlightIdx, setQuickHighlightIdx] = useState(0);
+  const [quickNavigated, setQuickNavigated] = useState(false);
   const [quickEntryFeedback, setQuickEntryFeedback] = useState<{
     ok: boolean;
     text: string;
   } | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
+  const quickBoxRef = useRef<HTMLDivElement | null>(null);
 
   // Batch Operation Controls
   const activeBanksOnly = useMemo(
@@ -186,6 +228,17 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
       setBatchPassAccountId(activeBanksOnly[0]?.id || activeCashboxesOnly[0]?.id || '');
     }
   }, [activeBanksOnly, activeCashboxesOnly, batchBankId, batchPassAccountId]);
+
+  // Close live completion dropdown on outside click
+  React.useEffect(() => {
+    const handleOutside = (ev: MouseEvent) => {
+      if (quickBoxRef.current && !quickBoxRef.current.contains(ev.target as Node)) {
+        setQuickDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   const selectedCheques = useMemo(() => {
     const map = new Map(cheques.map((c) => [c.id, c]));
@@ -313,13 +366,263 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
     }
   };
 
-  // Holoo-Style Rapid Sequential Cheque Number Queueing (Type number -> Enter -> Next number!)
+  // Bank category groups for instant separation & one-click batch selection in Bank mode
+  const quickBankGroups = useMemo(() => {
+    const q = normalizeDigitsToEn(quickEntryInput).trim().toLowerCase();
+    const map = new Map<
+      string,
+      { bankName: string; cheques: ChequeRecord[]; totalAmount: number; selectedCount: number }
+    >();
+    const sourceList = scopeFilter === 'all' ? cheques : cheques.filter((c) => c.type === scopeFilter);
+    sourceList.forEach((c) => {
+      const name = (c.bankName || 'نامشخص').trim();
+      const entry = map.get(name) || {
+        bankName: name,
+        cheques: [],
+        totalAmount: 0,
+        selectedCount: 0,
+      };
+      entry.cheques.push(c);
+      entry.totalAmount += Number(c.amount) || 0;
+      if (selectedIdSet.has(c.id)) entry.selectedCount += 1;
+      map.set(name, entry);
+    });
+    const list = Array.from(map.values()).sort((a, b) =>
+      b.cheques.length !== a.cheques.length
+        ? b.cheques.length - a.cheques.length
+        : a.bankName.localeCompare(b.bankName, 'fa')
+    );
+    if (!q || quickEntryMode !== 'bank') return list;
+    return list.filter((g) => normalizeDigitsToEn(g.bankName).toLowerCase().includes(q));
+  }, [cheques, scopeFilter, selectedIdSet, quickEntryInput, quickEntryMode]);
+
+  // Real-time completion-ranked cheque suggestions as user types
+  const quickSuggestions = useMemo(() => {
+    const raw = normalizeDigitsToEn(quickEntryInput).trim().toLowerCase();
+    if (!raw) return [] as { cheque: ChequeRecord; rank: number; dist: number; matchedValue: string }[];
+
+    const rawDigits = raw.replace(/\D/g, '');
+    const scored: { cheque: ChequeRecord; rank: number; dist: number; matchedValue: string }[] = [];
+
+    for (const c of cheques) {
+      if (scopeFilter !== 'all' && c.type !== scopeFilter) continue;
+
+      let primary = '';
+      let secondary = '';
+      if (quickEntryMode === 'chequeNumber') {
+        primary = normalizeDigitsToEn(c.chequeNumber || '').trim().toLowerCase();
+        secondary = normalizeDigitsToEn(c.sayadId || c.sayadNumber || '').replace(/\D/g, '');
+      } else if (quickEntryMode === 'backNumber') {
+        primary = normalizeDigitsToEn(c.backNumber || '').trim().toLowerCase();
+      } else if (quickEntryMode === 'bank') {
+        primary = normalizeDigitsToEn(c.bankName || '').trim().toLowerCase();
+        secondary = normalizeDigitsToEn(c.branchName || '').trim().toLowerCase();
+      } else {
+        primary = normalizeDigitsToEn(c.contactName || '').trim().toLowerCase();
+        secondary = normalizeDigitsToEn(c.drawerName || '').trim().toLowerCase();
+      }
+
+      if (!primary && !secondary) continue;
+
+      let rank = 99;
+      let dist = 999;
+
+      // Split into segments (e.g. "1404/885521" -> ["1404", "885521"], "بانک سامان" -> ["بانک", "سامان"])
+      const segments = primary.split(/[/\-_\s]+/).filter(Boolean);
+
+      if (primary === raw) {
+        rank = 0;
+        dist = 0;
+      } else if (primary.startsWith(raw)) {
+        rank = 1;
+        dist = primary.length - raw.length;
+      } else if (segments.some((seg) => seg === raw)) {
+        rank = 1;
+        dist = Math.max(0, primary.length - raw.length);
+      } else if (segments.some((seg) => seg.startsWith(raw))) {
+        rank = 2;
+        const matchedSeg = segments.find((seg) => seg.startsWith(raw)) || primary;
+        dist = matchedSeg.length - raw.length;
+      } else if (primary.endsWith(raw)) {
+        rank = 3;
+        dist = primary.length - raw.length;
+      } else if (primary.includes(raw)) {
+        rank = 4;
+        dist = primary.indexOf(raw) + (primary.length - raw.length);
+      } else if (
+        quickEntryMode === 'chequeNumber' &&
+        rawDigits.length >= 4 &&
+        secondary.includes(rawDigits)
+      ) {
+        rank = 5;
+        dist = secondary.indexOf(rawDigits);
+      } else if (secondary && secondary.includes(raw)) {
+        rank = 5;
+        dist = secondary.indexOf(raw);
+      }
+
+      if (rank < 99) {
+        scored.push({ cheque: c, rank, dist, matchedValue: primary || secondary });
+      }
+    }
+
+    scored.sort((a, b) => {
+      // 1. Best completion rank first
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      // 2. Unselected cheques before already-selected ones so Space picks next unselected item!
+      const aSel = selectedIdSet.has(a.cheque.id) ? 1 : 0;
+      const bSel = selectedIdSet.has(b.cheque.id) ? 1 : 0;
+      if (aSel !== bSel) return aSel - bSel;
+      // 3. Active cheques (pending/deposited) prioritized over settled ones
+      const aAct = a.cheque.status === 'pending' || a.cheque.status === 'deposited' ? 0 : 1;
+      const bAct = b.cheque.status === 'pending' || b.cheque.status === 'deposited' ? 0 : 1;
+      if (aAct !== bAct) return aAct - bAct;
+      // 4. Shortest completion distance (closest match)
+      if (a.dist !== b.dist) return a.dist - b.dist;
+      return a.cheque.dueDate.localeCompare(b.cheque.dueDate);
+    });
+
+    return scored.slice(0, 12);
+  }, [cheques, scopeFilter, quickEntryInput, quickEntryMode, selectedIdSet]);
+
+  React.useEffect(() => {
+    setQuickHighlightIdx(0);
+    setQuickNavigated(false);
+  }, [quickEntryInput, quickEntryMode]);
+
+  const selectChequeFromQuick = (chq: ChequeRecord) => {
+    const already = selectedIdSet.has(chq.id);
+    if (already) {
+      setQuickEntryFeedback({
+        ok: false,
+        text: `چک شماره ${chq.chequeNumber}${chq.backNumber ? ` (پشت‌نمره ${chq.backNumber})` : ''} قبلاً در لیست انتخاب‌شده وجود دارد.`,
+      });
+    } else {
+      setSelectedIds((prev) => [...prev, chq.id]);
+      setQuickEntryFeedback({
+        ok: true,
+        text: `چک شماره ${chq.chequeNumber}${chq.backNumber ? ` · پشت‌نمره ${chq.backNumber}` : ''} (${formatCurrency(
+          chq.amount,
+          settings.currency
+        )} · ${chq.bankName} · سررسید ${chq.dueDate}) به لیست اضافه شد.`,
+      });
+    }
+    setQuickEntryInput('');
+    setQuickHighlightIdx(0);
+    setQuickNavigated(false);
+    setQuickDropdownOpen(false);
+    quickInputRef.current?.focus();
+  };
+
+  const handleSelectBankGroup = (bankName: string, action: 'select' | 'filter') => {
+    if (action === 'filter') {
+      setBankFilter((prev) => (prev === bankName ? 'all' : bankName));
+      setQuickEntryFeedback({
+        ok: true,
+        text:
+          bankFilter === bankName
+            ? 'فیلتر بانک برداشته شد و همه بانک‌ها نمایش داده می‌شوند.'
+            : `جدول چک‌ها به «${bankName}» محدود شد.`,
+      });
+      return;
+    }
+
+    const group = quickBankGroups.find((g) => g.bankName === bankName);
+    if (!group || group.cheques.length === 0) return;
+    const toAdd = group.cheques.filter((c) => !selectedIdSet.has(c.id));
+    if (toAdd.length === 0) {
+      setQuickEntryFeedback({
+        ok: false,
+        text: `همه چک‌های «${bankName}» قبلاً انتخاب شده‌اند.`,
+      });
+      return;
+    }
+    setSelectedIds((prev) => [...prev, ...toAdd.map((c) => c.id)]);
+    const addSum = toAdd.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    setQuickEntryFeedback({
+      ok: true,
+      text: `${toPersianDigits(toAdd.length)} فقره چک «${bankName}» (${formatCurrency(
+        addSum,
+        settings.currency
+      )}) به لیست انتخاب‌شده اضافه شد.`,
+    });
+    setQuickEntryInput('');
+    setQuickDropdownOpen(false);
+    quickInputRef.current?.focus();
+  };
+
+  const handleQuickInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const trimmed = quickEntryInput.trim();
+
+    if (e.key === 'ArrowDown' && quickSuggestions.length > 0) {
+      e.preventDefault();
+      setQuickDropdownOpen(true);
+      setQuickNavigated(true);
+      setQuickHighlightIdx((prev) => (prev + 1) % quickSuggestions.length);
+      return;
+    }
+
+    if (e.key === 'ArrowUp' && quickSuggestions.length > 0) {
+      e.preventDefault();
+      setQuickDropdownOpen(true);
+      setQuickNavigated(true);
+      setQuickHighlightIdx((prev) => (prev - 1 + quickSuggestions.length) % quickSuggestions.length);
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      setQuickDropdownOpen(false);
+      return;
+    }
+
+    // Space key instant selection of the top/highlighted completion match!
+    if ((e.key === ' ' || e.code === 'Space') && trimmed.length > 0 && quickSuggestions.length > 0) {
+      const isTextMode = quickEntryMode === 'bank' || quickEntryMode === 'contact';
+      let allowSpaceTyping = false;
+
+      // In Persian text modes (bank/contact), allow typing space if user hasn't arrow-navigated
+      // AND adding a space still matches an existing bank/contact name (e.g. "بانک " -> "بانک سامان")
+      if (isTextMode && !quickNavigated) {
+        const withSpace = `${normalizeDigitsToEn(trimmed).toLowerCase()} `;
+        const matchesWithSpace = cheques.some((c) => {
+          const val =
+            quickEntryMode === 'bank'
+              ? normalizeDigitsToEn(c.bankName || '').toLowerCase()
+              : normalizeDigitsToEn(c.contactName || '').toLowerCase();
+          return val.includes(withSpace);
+        });
+        if (matchesWithSpace) {
+          allowSpaceTyping = true;
+        }
+      }
+
+      if (!allowSpaceTyping) {
+        e.preventDefault();
+        const safeIdx = Math.min(quickHighlightIdx, quickSuggestions.length - 1);
+        const target = quickSuggestions[safeIdx];
+        if (target) {
+          selectChequeFromQuick(target.cheque);
+        }
+        return;
+      }
+    }
+  };
+
+  // Holoo-Style Rapid Sequential Queueing (Enter selects active suggestion or parses multi-paste!)
   const handleQuickNumberSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const raw = normalizeDigitsToEn(quickEntryInput).trim();
     if (!raw) return;
 
-    // Support pasting multiple cheque numbers separated by space, comma, newline, or dash
+    // If user typed a single query and live suggestions matched, pick the highlighted match directly!
+    const hasBatchDelimiters = /[,،;\n]/.test(raw) || (quickEntryMode !== 'bank' && quickEntryMode !== 'contact' && /\s+/.test(raw));
+    if (!hasBatchDelimiters && quickSuggestions.length > 0) {
+      const safeIdx = Math.min(quickHighlightIdx, quickSuggestions.length - 1);
+      selectChequeFromQuick(quickSuggestions[safeIdx].cheque);
+      return;
+    }
+
+    // Support pasting multiple cheque numbers / back numbers separated by space, comma, newline
     const tokens = raw
       .split(/[\s,،;\n]+/)
       .map((t) => t.trim())
@@ -331,24 +634,22 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
 
     for (const token of tokens) {
       const tokenLower = token.toLowerCase();
-      // 1. Exact match by chequeNumber, backNumber, or sayadId
       let match = cheques.find((c) => {
         const num = normalizeDigitsToEn(c.chequeNumber).trim().toLowerCase();
         const back = normalizeDigitsToEn(c.backNumber || '').trim().toLowerCase();
         const sayad = normalizeDigitsToEn(c.sayadId || c.sayadNumber || '').replace(/\D/g, '');
         const tokenDigits = token.replace(/\D/g, '');
+        if (quickEntryMode === 'backNumber') return back === tokenLower;
         return num === tokenLower || (back && back === tokenLower) || (tokenDigits.length >= 6 && sayad === tokenDigits);
       });
 
-      // 2. Ends-with match on chequeNumber if unique (e.g. typing last 4-6 digits of serial)
-      if (!match) {
+      if (!match && quickEntryMode === 'chequeNumber') {
         const suffixMatches = cheques.filter((c) =>
           normalizeDigitsToEn(c.chequeNumber).trim().toLowerCase().endsWith(tokenLower)
         );
         if (suffixMatches.length === 1) {
           match = suffixMatches[0];
         } else if (suffixMatches.length > 1) {
-          // Prefer pending/deposited cheques first if multiple share suffix
           const activeOnly = suffixMatches.filter(
             (c) => c.status === 'pending' || c.status === 'deposited'
           );
@@ -372,22 +673,24 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
         ok: true,
         text:
           added.length === 1
-            ? `چک شماره ${added[0].chequeNumber} (${formatCurrency(added[0].amount, settings.currency)} · سررسید ${added[0].dueDate}) به لیست اضافه شد.`
+            ? `چک شماره ${added[0].chequeNumber}${added[0].backNumber ? ` · پشت‌نمره ${added[0].backNumber}` : ''} (${formatCurrency(added[0].amount, settings.currency)} · سررسید ${added[0].dueDate}) به لیست اضافه شد.`
             : `${toPersianDigits(added.length)} فقره چک (${formatCurrency(addedSum, settings.currency)}) به لیست اضافه شد.${
                 notFound.length > 0 ? ` | یافت‌نشده: ${notFound.join('، ')}` : ''
               }`,
       });
       setQuickEntryInput('');
+      setQuickDropdownOpen(false);
     } else if (alreadyIn.length > 0 && notFound.length === 0) {
       setQuickEntryFeedback({
         ok: false,
         text: `چک شماره ${alreadyIn.join('، ')} قبلاً در لیست انتخاب‌شده وجود دارد.`,
       });
       setQuickEntryInput('');
+      setQuickDropdownOpen(false);
     } else {
       setQuickEntryFeedback({
         ok: false,
-        text: `چکی با شماره «${notFound.join('، ')}» در دفتر چک یافت نشد.`,
+        text: `چکی مطابق «${notFound.join('، ')}» در دفتر چک یافت نشد.`,
       });
     }
 
@@ -822,48 +1125,285 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
       </section>
 
       {/* 2. Holoo-Style Rapid Batch Operations & Live Ras-Giri Workbench */}
-      <section className="bg-white border border-[#E5E5DF] rounded-xl overflow-hidden">
-        {/* Top Row: Sequential Cheque Number Quick Entry (Hit Enter back-to-back!) */}
-        <div className="p-3 bg-[#FBFBF9] border-b border-[#ECECE6] space-y-2.5">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      <section className="bg-white border border-[#E5E5DF] rounded-xl">
+        {/* Top Row: Instant Auto-Complete + Space-to-Select + Mode Switcher (ChequeNo / BackNo / Bank / Contact) */}
+        <div className="p-3 bg-[#FBFBF9] border-b border-[#ECECE6] rounded-t-xl space-y-2.5">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-[#E9F4F2] text-[#0F5C52] flex items-center justify-center shrink-0">
                 <ListChecks className="w-4 h-4" />
               </div>
               <div className="min-w-0">
                 <h2 className="text-xs sm:text-sm font-bold text-[#171717]">
-                  میز عملیات گروهی چک‌ها و رأس‌گیری (ورود پشت‌سرهم با شماره چک)
+                  میز عملیات گروهی چک‌ها و رأس‌گیری (انتخاب فوری با Space)
                 </h2>
                 <p className="text-[11px] text-[#5C5C57] truncate">
-                  شماره چک‌ها را پشت هم بزنید و Enter بزنید (یا از جدول تیک بزنید)، سپس عملیات بانکی/صندوق، برگشت خودکار یا گزارش رأس بگیرید
+                  {quickEntryMode === 'chequeNumber'
+                    ? 'شماره چک را تایپ کنید تا درجا تکمیل شود، سپس با کلید Space یا Enter انتخاب کنید'
+                    : quickEntryMode === 'backNumber'
+                    ? 'پشت‌نمره چک را تایپ کنید تا درجا نمایش داده شود، سپس با کلید Space یا Enter انتخاب کنید'
+                    : quickEntryMode === 'bank'
+                    ? 'نام بانک را بزنید یا روی دسته‌های بانک زیر کلیک کنید تا چک‌های همان بانک سوا یا انتخاب شوند'
+                    : 'نام طرف‌حساب را تایپ کنید و چک‌های مرتبط را با Space یا کلیک انتخاب کنید'}
                 </p>
               </div>
             </div>
 
+            {/* Mode Switcher: Cheque Number / Back Number / Bank / Contact */}
+            <div className="inline-flex items-center gap-0.5 bg-[#EFEFEA] p-0.5 rounded-lg self-start xl:self-auto overflow-x-auto max-w-full shrink-0">
+              {QUICK_ENTRY_MODES.map((m) => {
+                const active = quickEntryMode === m.id;
+                const Icon =
+                  m.id === 'chequeNumber'
+                    ? FileCheck2
+                    : m.id === 'backNumber'
+                    ? Hash
+                    : m.id === 'bank'
+                    ? Landmark
+                    : User;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setQuickEntryMode(m.id);
+                      setQuickEntryInput('');
+                      setQuickHighlightIdx(0);
+                      setQuickNavigated(false);
+                      setQuickDropdownOpen(false);
+                      quickInputRef.current?.focus();
+                    }}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] flex items-center gap-1 whitespace-nowrap transition ${
+                      active
+                        ? 'bg-white text-[#0F5C52] font-bold shadow-2xs'
+                        : 'text-[#5C5C57] hover:text-[#171717]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Search Input + Live Ranked Completion Dropdown */}
+          <div ref={quickBoxRef} className="relative">
             <form
               onSubmit={handleQuickNumberSubmit}
-              className="flex items-center gap-1.5 w-full lg:w-auto lg:min-w-[380px]"
+              className="flex items-center gap-1.5 w-full"
             >
               <div className="relative flex-1">
                 <input
                   ref={quickInputRef}
                   type="text"
-                  dir="ltr"
+                  dir={
+                    quickEntryInput
+                      ? QUICK_ENTRY_MODES.find((m) => m.id === quickEntryMode)?.dir || 'ltr'
+                      : 'rtl'
+                  }
                   value={quickEntryInput}
-                  onChange={(e) => setQuickEntryInput(e.target.value)}
-                  placeholder="شماره چک / پشت‌نمره + Enter (مثلاً: 452101)"
-                  className="w-full px-3 py-2 bg-white border border-[#DCDBD4] focus:border-[#0F5C52] rounded-lg text-xs sm:text-sm font-mono font-bold text-left focus:outline-none tabular-nums"
+                  onFocus={() => {
+                    if (quickEntryInput.trim()) setQuickDropdownOpen(true);
+                  }}
+                  onChange={(e) => {
+                    setQuickEntryInput(e.target.value);
+                    setQuickDropdownOpen(true);
+                  }}
+                  onKeyDown={handleQuickInputKeyDown}
+                  autoComplete="off"
+                  placeholder={
+                    QUICK_ENTRY_MODES.find((m) => m.id === quickEntryMode)?.placeholder ||
+                    'شماره چک را وارد کنید...'
+                  }
+                  className={`w-full px-3 py-2.5 bg-white border border-[#DCDBD4] focus:border-[#0F5C52] rounded-lg text-xs sm:text-sm font-bold focus:outline-none tabular-nums ${
+                    quickEntryInput &&
+                    (quickEntryMode === 'chequeNumber' || quickEntryMode === 'backNumber')
+                      ? 'font-mono text-left'
+                      : 'text-right'
+                  }`}
                 />
+                {quickEntryInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickEntryInput('');
+                      setQuickDropdownOpen(false);
+                      quickInputRef.current?.focus();
+                    }}
+                    className={`absolute top-1/2 -translate-y-1/2 p-1 text-[#8A8A82] hover:text-[#171717] ${
+                      quickEntryMode === 'chequeNumber' || quickEntryMode === 'backNumber'
+                        ? 'right-2'
+                        : 'left-2'
+                    }`}
+                    title="پاک کردن"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
               <button
                 type="submit"
-                className="px-3 py-2 bg-[#0F5C52] hover:bg-[#0B473F] text-white rounded-lg text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                className="px-3.5 py-2.5 bg-[#0F5C52] hover:bg-[#0B473F] text-white rounded-lg text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
               >
                 <CornerDownLeft className="w-3.5 h-3.5" />
-                <span>افزودن به لیست</span>
+                <span>افزودن</span>
               </button>
             </form>
+
+            {/* Instant Live Completion Suggestions Dropdown */}
+            {quickDropdownOpen && quickEntryInput.trim().length > 0 && (
+              <div className="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-[#C6E2DC] rounded-xl shadow-xl overflow-hidden">
+                <div className="px-3 py-1.5 bg-[#F4F8F7] border-b border-[#E5E5DF] flex items-center justify-between gap-2 text-[10.5px] text-[#5C5C57]">
+                  <span>
+                    {quickSuggestions.length > 0
+                      ? `${toPersianDigits(quickSuggestions.length)} چک منطبق (به ترتیب نزدیک‌ترین تکمیل)`
+                      : 'چکی با این مشخصات یافت نشد'}
+                  </span>
+                  {quickSuggestions.length > 0 && (
+                    <span className="hidden sm:inline font-semibold text-[#0F5C52]">
+                      کلید Space یا Enter = انتخاب ردیف هایلایت‌شده · کلید ↑↓ = جابجایی
+                    </span>
+                  )}
+                </div>
+
+                {quickSuggestions.length > 0 ? (
+                  <div className="max-h-64 overflow-y-auto divide-y divide-[#F1F1EC]">
+                    {quickSuggestions.map((item, idx) => {
+                      const c = item.cheque;
+                      const isHighlighted = idx === Math.min(quickHighlightIdx, quickSuggestions.length - 1);
+                      const isAlreadySelected = selectedIdSet.has(c.id);
+                      const isRec = c.type === 'receive';
+
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onMouseEnter={() => setQuickHighlightIdx(idx)}
+                          onMouseDown={(ev) => {
+                            ev.preventDefault();
+                            selectChequeFromQuick(c);
+                          }}
+                          className={`w-full px-3 py-2 text-right flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 transition ${
+                            isHighlighted
+                              ? 'bg-[#ECF5F3] border-r-3 border-[#0F5C52]'
+                              : 'hover:bg-[#FBFBF9]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                            <span className="font-mono font-extrabold text-xs sm:text-sm text-[#171717] tabular-nums">
+                              {c.chequeNumber}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#F4F4F0] border border-[#E5E5DF] text-[10.5px] font-mono font-bold text-[#0F5C52] tabular-nums">
+                              پشت‌نمره: {c.backNumber || '—'}
+                            </span>
+                            <span
+                              className={`text-[10.5px] font-semibold ${
+                                isRec ? 'text-[#0F5C52]' : 'text-[#B45309]'
+                              }`}
+                            >
+                              {isRec ? 'دریافتی' : 'صادره'}
+                            </span>
+                            <span className="text-[11px] text-[#2E2E2B] font-medium truncate max-w-[180px]">
+                              {c.contactName}
+                            </span>
+                            <span className="text-[11px] text-[#5C5C57] truncate">
+                              · {c.bankName}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0 mr-auto sm:mr-0">
+                            <span className="font-mono font-bold text-xs text-[#171717] tabular-nums">
+                              {formatCurrency(c.amount, settings.currency)}
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold text-[#0F5C52] tabular-nums">
+                              {c.dueDate}
+                            </span>
+                            {isAlreadySelected ? (
+                              <span className="px-1.5 py-0.5 rounded bg-[#E9F4F2] text-[#0F5C52] text-[10px] font-bold">
+                                انتخاب‌شده ✓
+                              </span>
+                            ) : isHighlighted ? (
+                              <span className="px-1.5 py-0.5 rounded bg-[#0F5C52] text-white text-[10px] font-bold">
+                                Space ␣
+                              </span>
+                            ) : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="px-3 py-4 text-center text-xs text-[#8A8A82]">
+                    چکی با مقدار «{quickEntryInput}» در حالت {QUICK_ENTRY_MODES.find((m) => m.id === quickEntryMode)?.label} پیدا نشد.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+
+          {/* Bank Mode: Instant Bank Categorization & Separation Strip */}
+          {quickEntryMode === 'bank' && quickBankGroups.length > 0 && (
+            <div className="pt-1 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C5C57]">
+                <span className="font-semibold flex items-center gap-1">
+                  <Landmark className="w-3.5 h-3.5 text-[#0F5C52]" />
+                  <span>دسته‌بندی فوری بر اساس بانک (سوا کردن در جدول یا انتخاب گروهی):</span>
+                </span>
+                {bankFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setBankFilter('all')}
+                    className="text-[#0F5C52] font-semibold hover:underline"
+                  >
+                    نمایش همه بانک‌ها
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quickBankGroups.map((grp) => {
+                  const isFiltered = bankFilter === grp.bankName;
+                  return (
+                    <div
+                      key={grp.bankName}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] tabular-nums transition ${
+                        isFiltered
+                          ? 'bg-[#ECF5F3] border-[#0F5C52] text-[#0F5C52]'
+                          : 'bg-white border-[#E5E5DF] text-[#171717]'
+                      }`}
+                    >
+                      <span className="font-bold">{grp.bankName}</span>
+                      <span className="text-[#8A8A82]">({toPersianDigits(grp.cheques.length)} فقره)</span>
+                      <span className="font-mono font-semibold text-[#0F5C52]">
+                        {formatCurrency(grp.totalAmount, settings.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectBankGroup(grp.bankName, 'select')}
+                        className="px-1.5 py-0.5 rounded bg-[#0F5C52] hover:bg-[#0B473F] text-white text-[10px] font-semibold transition"
+                        title={`انتخاب همه چک‌های ${grp.bankName} برای عملیات گروهی`}
+                      >
+                        انتخاب همه
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectBankGroup(grp.bankName, 'filter')}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border transition flex items-center gap-0.5 ${
+                          isFiltered
+                            ? 'bg-[#171717] text-white border-[#171717]'
+                            : 'bg-[#F7F7F5] text-[#5C5C57] border-[#DCDBD4] hover:border-[#0F5C52]'
+                        }`}
+                        title="سوا کردن جدول به این بانک"
+                      >
+                        <Filter className="w-2.5 h-2.5" />
+                        <span>{isFiltered ? 'سوا شده' : 'سوا کن'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {quickEntryFeedback && (
             <div
@@ -949,31 +1489,271 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
               </div>
             </div>
 
-            {/* Queued Cheque Numbers Quick Strip (Verify / Remove individual items) */}
-            <div className="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto">
-              {selectedCheques.map((c) => (
-                <div
-                  key={c.id}
-                  className="inline-flex items-center gap-1.5 px-2 py-1 bg-[#FBFBF9] border border-[#E5E5DF] rounded-lg text-[11px] tabular-nums"
-                >
-                  <span className="font-mono font-bold text-[#171717]">#{c.chequeNumber}</span>
-                  <span className="text-[#C7C7BF]">·</span>
-                  <span className="text-[#0F5C52] font-semibold">
-                    {formatCurrency(c.amount, settings.currency)}
-                  </span>
-                  <span className="text-[#C7C7BF]">·</span>
-                  <span className="font-mono text-[#5C5C57]">{c.dueDate}</span>
-                  <button
-                    type="button"
-                    onClick={() => toggleSelectCheque(c.id)}
-                    className="p-0.5 text-[#8A8A82] hover:text-[#DC2626] transition"
-                    title="حذف از لیست انتخاب‌شده"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+            {/* Clean Ledger-Style Selected Cheques List (Desktop Table + Mobile/Android Cards) */}
+            {(() => {
+              const rasDaysById = new Map(liveRas.rows.map((r) => [r.cheque.id, r.daysFromBase]));
+              return (
+                <div className="border border-[#E5E5DF] rounded-xl overflow-hidden bg-white">
+                  {/* Mobile & Android Clean Card List */}
+                  <div className="lg:hidden divide-y divide-[#ECECE6] max-h-80 overflow-y-auto">
+                    {selectedCheques.map((chq, idx) => {
+                      const isRec = chq.type === 'receive';
+                      const sayadFormatted = formatSayadId(chq.sayadId || chq.sayadNumber);
+                      const daysFromBase = rasDaysById.get(chq.id);
+                      return (
+                        <div key={chq.id} className="p-3 bg-white hover:bg-[#FBFBF9] space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-[#F4F4F0] text-[#5C5C57] text-[10.5px] font-bold tabular-nums shrink-0 mt-0.5">
+                                {toPersianDigits(idx + 1)}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {isRec ? (
+                                    <FileCheck2 className="w-3.5 h-3.5 text-[#0F5C52] shrink-0" />
+                                  ) : (
+                                    <CreditCard className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                                  )}
+                                  <span className="font-mono font-extrabold text-xs text-[#171717] tabular-nums">
+                                    {chq.chequeNumber}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-semibold ${
+                                      isRec ? 'text-[#0F5C52]' : 'text-[#B45309]'
+                                    }`}
+                                  >
+                                    · {isRec ? 'دریافتی' : 'صادره'}
+                                  </span>
+                                  {chq.backNumber && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#ECF5F3] border border-[#C6E2DC] font-mono text-[10px] font-extrabold text-[#0F5C52] tabular-nums">
+                                      پشت‌نمره {chq.backNumber}
+                                    </span>
+                                  )}
+                                </div>
+                                {sayadFormatted && (
+                                  <div className="text-[10px] text-[#8A8A82] font-mono tabular-nums mt-0.5">
+                                    <span dir="ltr">صیاد {sayadFormatted}</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-start gap-1.5 shrink-0">
+                              <div className="text-left">
+                                <div className="font-mono font-extrabold text-xs text-[#171717] tabular-nums">
+                                  {formatCurrency(chq.amount, settings.currency)}
+                                </div>
+                                <div className="font-mono text-[11px] font-semibold text-[#0F5C52] tabular-nums">
+                                  {chq.dueDate}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => toggleSelectCheque(chq.id)}
+                                className="p-1.5 text-[#8A8A82] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg transition"
+                                title="حذف از لیست انتخاب‌شده"
+                                aria-label={`حذف چک ${chq.chequeNumber} از لیست`}
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C5C57] pt-0.5 border-t border-[#F4F4F0]">
+                            <div className="truncate">
+                              <span className="font-semibold text-[#171717]">{chq.contactName}</span>
+                              <span className="mx-1 text-[#C7C7BF]">·</span>
+                              <span>
+                                {chq.bankName}
+                                {chq.branchName ? ` (${chq.branchName})` : ''}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {liveRas.isValidBaseDate && typeof daysFromBase === 'number' && (
+                                <span
+                                  className={`text-[10px] font-semibold tabular-nums ${
+                                    daysFromBase < 0
+                                      ? 'text-[#DC2626]'
+                                      : daysFromBase === 0
+                                      ? 'text-[#B45309]'
+                                      : 'text-[#5C5C57]'
+                                  }`}
+                                >
+                                  {daysFromBase === 0
+                                    ? 'هم‌روز مبدا'
+                                    : daysFromBase > 0
+                                    ? `+${toPersianDigits(daysFromBase)} روز`
+                                    : `${toPersianDigits(Math.abs(daysFromBase))} روز قبل`}
+                                </span>
+                              )}
+                              <span className="text-[10.5px] font-semibold text-[#0F5C52]">
+                                {getChequeStatusLabel(chq.status, chq.type)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div className="px-3 py-2 bg-[#F7F7F5] flex items-center justify-between gap-2 text-xs font-bold tabular-nums">
+                      <span className="text-[#171717]">
+                        جمع لیست ({toPersianDigits(liveRas.count)} فقره)
+                      </span>
+                      <span className="font-mono text-[#0F5C52]">
+                        {formatCurrency(liveRas.totalAmount, settings.currency)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Desktop Structured Table (Matches Main Cheque Ledger Below) */}
+                  <div className="hidden lg:block max-h-72 overflow-y-auto overflow-x-auto">
+                    <table className="w-full text-right text-xs">
+                      <thead className="bg-[#F7F7F5] text-[#5C5C57] font-semibold border-b border-[#E5E5DF] sticky top-0 z-10">
+                        <tr>
+                          <th className="py-2 px-2.5 text-center w-10">ردیف</th>
+                          <th className="py-2 px-3">شماره چک</th>
+                          <th className="py-2 px-2.5 text-center">پشت‌نمره</th>
+                          <th className="py-2 px-3 text-left">مبلغ ({settings.currency})</th>
+                          <th className="py-2 px-3">تاریخ سررسید</th>
+                          <th className="py-2 px-3">طرف‌حساب و بانک</th>
+                          <th className="py-2 px-3">وضعیت چک</th>
+                          <th className="py-2 px-2.5 text-center w-14">حذف</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFEFEA]">
+                        {selectedCheques.map((chq, idx) => {
+                          const isRec = chq.type === 'receive';
+                          const sayadFormatted = formatSayadId(chq.sayadId || chq.sayadNumber);
+                          const daysFromBase = rasDaysById.get(chq.id);
+                          return (
+                            <tr key={chq.id} className="hover:bg-[#FBFBF9] transition">
+                              <td className="py-2 px-2.5 text-center text-[#5C5C57] font-mono tabular-nums">
+                                {toPersianDigits(idx + 1)}
+                              </td>
+
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  {isRec ? (
+                                    <FileCheck2 className="w-3.5 h-3.5 text-[#0F5C52] shrink-0" />
+                                  ) : (
+                                    <CreditCard className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                                  )}
+                                  <span className="text-xs sm:text-sm font-extrabold font-mono tabular-nums text-[#171717]">
+                                    {chq.chequeNumber}
+                                  </span>
+                                  <span
+                                    className={`text-[10.5px] font-semibold ${
+                                      isRec ? 'text-[#0F5C52]' : 'text-[#B45309]'
+                                    }`}
+                                  >
+                                    · {isRec ? 'دریافتی' : 'صادره'}
+                                  </span>
+                                </div>
+                                {sayadFormatted && (
+                                  <div className="text-[10.5px] text-[#8A8A82] font-mono tabular-nums mt-0.5">
+                                    <span dir="ltr">صیاد {sayadFormatted}</span>
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-2 px-2.5 whitespace-nowrap text-center">
+                                {chq.backNumber ? (
+                                  <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-[#ECF5F3] border border-[#C6E2DC] font-mono text-xs font-extrabold text-[#0F5C52] tabular-nums">
+                                    {chq.backNumber}
+                                  </span>
+                                ) : (
+                                  <span className="text-[#A1A19A]">—</span>
+                                )}
+                              </td>
+
+                              <td className="py-2 px-3 whitespace-nowrap text-left">
+                                <span className="text-xs sm:text-sm font-extrabold font-mono tabular-nums text-[#171717]">
+                                  {formatCurrency(chq.amount, settings.currency)}
+                                </span>
+                              </td>
+
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <div className="font-mono font-bold text-xs text-[#0F5C52] tabular-nums">
+                                  {chq.dueDate}
+                                </div>
+                                {liveRas.isValidBaseDate && typeof daysFromBase === 'number' && (
+                                  <div
+                                    className={`text-[10.5px] font-medium tabular-nums mt-0.5 ${
+                                      daysFromBase < 0
+                                        ? 'text-[#DC2626]'
+                                        : daysFromBase === 0
+                                        ? 'text-[#B45309]'
+                                        : 'text-[#5C5C57]'
+                                    }`}
+                                  >
+                                    {daysFromBase === 0
+                                      ? 'هم‌روز مبدا رأس'
+                                      : daysFromBase > 0
+                                      ? `+${toPersianDigits(daysFromBase)} روز از مبدا`
+                                      : `${toPersianDigits(Math.abs(daysFromBase))} روز قبل از مبدا`}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-2 px-3">
+                                <div className="font-semibold text-[#171717] truncate max-w-[200px]">
+                                  {chq.contactName}
+                                </div>
+                                <div className="text-[11px] text-[#5C5C57] truncate max-w-[200px]">
+                                  {chq.bankName}
+                                  {chq.branchName ? ` · ${chq.branchName}` : ''}
+                                </div>
+                              </td>
+
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                {renderStatusText(chq)}
+                              </td>
+
+                              <td className="py-2 px-2.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSelectCheque(chq.id)}
+                                  className="p-1.5 text-[#8A8A82] hover:text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg transition inline-flex items-center justify-center"
+                                  title="حذف از لیست انتخاب‌شده"
+                                  aria-label={`حذف چک ${chq.chequeNumber} از لیست`}
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot className="bg-[#F7F7F5] border-t border-[#E5E5DF] text-xs font-bold tabular-nums">
+                        <tr>
+                          <td colSpan={3} className="py-2 px-3 text-[#171717]">
+                            جمع لیست انتخابی ({toPersianDigits(liveRas.count)} فقره چک)
+                          </td>
+                          <td className="py-2 px-3 text-left font-mono text-[#0F5C52]">
+                            {formatCurrency(liveRas.totalAmount, settings.currency)}
+                          </td>
+                          <td colSpan={4} className="py-2 px-3 text-[#5C5C57] font-medium">
+                            {liveRas.isValidBaseDate ? (
+                              <>
+                                رأس چک‌ها:{' '}
+                                <strong className="font-mono text-[#0F5C52]">
+                                  {liveRas.rasDateShamsi}
+                                </strong>{' '}
+                                <span className="text-[#B45309]">
+                                  ({toPersianDigits(liveRas.weightedAverageDays.toFixed(1))} روز از مبدا{' '}
+                                  {rasBaseDate})
+                                </span>
+                              </>
+                            ) : (
+                              'تاریخ مبدا رأس را معتبر وارد کنید'
+                            )}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
                 </div>
-              ))}
-            </div>
+              );
+            })()}
 
             {/* Holoo-Style Batch Action Tabs & Inline Execution Controls */}
             <div className="border-t border-[#ECECE6] pt-3 space-y-2.5">
@@ -1602,6 +2382,9 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
                             <span className="text-base font-extrabold font-mono tabular-nums text-[#171717]">
                               {chq.chequeNumber}
                             </span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#ECF5F3] border border-[#C6E2DC] text-[10.5px] font-mono font-bold text-[#0F5C52] tabular-nums">
+                              پشت‌نمره: {chq.backNumber || '—'}
+                            </span>
                             <span
                               className={`text-[10.5px] font-semibold ${
                                 isRec ? 'text-[#0F5C52]' : 'text-[#B45309]'
@@ -1613,10 +2396,11 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
                           <div className="text-xs font-semibold text-[#2E2E2B] truncate mt-0.5">
                             {chq.contactName} · <span className="font-normal text-[#5C5C57]">{chq.bankName}</span>
                           </div>
-                          <div className="text-[10.5px] text-[#8A8A82] font-mono tabular-nums flex flex-wrap gap-x-2">
-                            {chq.backNumber && <span>پشت‌نمره {chq.backNumber}</span>}
-                            {sayadFormatted && <span dir="ltr">صیاد: {sayadFormatted}</span>}
-                          </div>
+                          {sayadFormatted && (
+                            <div className="text-[10.5px] text-[#8A8A82] font-mono tabular-nums" dir="ltr">
+                              صیاد: {sayadFormatted}
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -1799,6 +2583,16 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
                         {renderSortIcon('chequeNumber')}
                       </button>
                     </th>
+                    <th className="py-2.5 px-2.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleSortClick('backNumber')}
+                        className="inline-flex items-center gap-1 hover:text-[#171717] transition"
+                      >
+                        <span>پشت‌نمره</span>
+                        {renderSortIcon('backNumber')}
+                      </button>
+                    </th>
                     <th className="py-2.5 px-3 text-left">
                       <button
                         type="button"
@@ -1891,11 +2685,29 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
                               · {isRec ? 'دریافتی' : 'صادره'}
                             </span>
                           </div>
-                          <div className="text-[10.5px] text-[#8A8A82] font-mono tabular-nums mt-0.5 flex items-center gap-1.5">
-                            {chq.backNumber && <span>پشت‌نمره {chq.backNumber}</span>}
-                            {chq.backNumber && sayadFormatted && <span>·</span>}
-                            {sayadFormatted && <span dir="ltr">صیاد {sayadFormatted}</span>}
-                          </div>
+                          {sayadFormatted && (
+                            <div className="text-[10.5px] text-[#8A8A82] font-mono tabular-nums mt-0.5">
+                              <span dir="ltr">صیاد {sayadFormatted}</span>
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Dedicated Back Number Column (پشت‌نمره) */}
+                        <td className="py-2.5 px-2.5 whitespace-nowrap text-center">
+                          {chq.backNumber ? (
+                            <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-[#ECF5F3] border border-[#C6E2DC] font-mono text-xs font-extrabold text-[#0F5C52] tabular-nums">
+                              {chq.backNumber}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onEditCheque(chq)}
+                              className="text-[11px] text-[#8A8A82] hover:text-[#0F5C52] underline decoration-dotted"
+                              title="ثبت پشت‌نمره برای این چک"
+                            >
+                              ثبت
+                            </button>
+                          )}
                         </td>
 
                         {/* PRIORITY 2: Amount (Large, Bold, Tabular) */}

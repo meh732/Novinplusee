@@ -638,6 +638,7 @@ export const defaultCheques: ChequeRecord[] = [
     id: 'chq-101',
     type: 'receive',
     chequeNumber: '1404/885521',
+    backNumber: '1001',
     sayadId: '2104589632145874',
     bankName: 'بانک سامان',
     branchName: 'سعادت‌آباد',

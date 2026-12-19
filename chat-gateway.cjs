@@ -118,11 +118,18 @@ function validateAndNormalizeAttachment(kind, rawAttachment) {
     const dataUrl = String(rawAttachment.dataUrl || '');
     const expectedPrefix = `data:${rawMime};base64,`;
     const altPrefix = `data:${mimeType};base64,`;
-    const hasPrefix = dataUrl.startsWith(expectedPrefix) || dataUrl.startsWith(altPrefix);
+    const hasPrefix =
+      dataUrl.startsWith(expectedPrefix) ||
+      dataUrl.startsWith(altPrefix) ||
+      dataUrl.startsWith('data:application/octet-stream;base64,') ||
+      dataUrl.startsWith('data:;base64,');
     if (!hasPrefix) {
       return { error: 'ساختار داده فایل پیوست نامعتبر است.' };
     }
-    const base64Part = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const base64Part = dataUrl.slice(dataUrl.indexOf(',') + 1).replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/=]+$/.test(base64Part)) {
+      return { error: 'ساختار داده فایل پیوست نامعتبر است.' };
+    }
     const decodedBytes = Math.floor((base64Part.length * 3) / 4);
     if (decodedBytes <= 0 || decodedBytes > MAX_FILE_BYTES) {
       return { error: 'حجم فایل پیوست باید کمتر از ۳ مگابایت باشد.' };

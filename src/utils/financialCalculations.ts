@@ -296,9 +296,15 @@ export function calculateContactCardex(
     });
 
   // 4. Fallback for financialTransactions (receipt/payment) if autoGenerateVouchers was disabled
+  const voucherIds = new Set(vouchers.map((v) => v.id).filter(Boolean));
   const voucherSourceIds = new Set(vouchers.map((v) => v.sourceId).filter(Boolean));
   financialTransactions
-    .filter((tx) => tx.contactId === contact.id && !voucherSourceIds.has(tx.id))
+    .filter(
+      (tx) =>
+        tx.contactId === contact.id &&
+        !voucherSourceIds.has(tx.id) &&
+        !(tx.voucherId && voucherIds.has(tx.voucherId))
+    )
     .forEach((tx) => {
       if (tx.type === 'receipt') {
         rows.push({
@@ -339,6 +345,7 @@ export function calculateContactCardex(
         !ch.invoiceId &&
         !ch.id.startsWith('chq-inv-') &&
         !voucherSourceIds.has(ch.id) &&
+        !(ch.voucherId && voucherIds.has(ch.voucherId)) &&
         ch.status !== 'returned'
     )
     .forEach((ch) => {
@@ -621,9 +628,14 @@ export function calculateBankCardex(
     });
 
   // Fallback for financialTransactions if autoGenerateVouchers was disabled
+  const bankVoucherIds = new Set(vouchers.map((v) => v.id).filter(Boolean));
   const bankVoucherSourceIds = new Set(vouchers.map((v) => v.sourceId).filter(Boolean));
   financialTransactions
-    .filter((tx) => !bankVoucherSourceIds.has(tx.id))
+    .filter(
+      (tx) =>
+        !bankVoucherSourceIds.has(tx.id) &&
+        !(tx.voucherId && bankVoucherIds.has(tx.voucherId))
+    )
     .forEach((tx) => {
       if ((tx.type === 'receipt' || tx.type === 'transfer') && tx.destinationAccountId === bank.id) {
         rows.push({
@@ -657,7 +669,8 @@ export function calculateBankCardex(
       (ch) =>
         ch.status === 'passed' &&
         (ch.passedBankId === bank.id || ch.bankAccountId === bank.id) &&
-        !bankVoucherSourceIds.has(ch.id)
+        !bankVoucherSourceIds.has(ch.id) &&
+        !(ch.passedVoucherId && bankVoucherIds.has(ch.passedVoucherId))
     )
     .forEach((ch) => {
       const isReceivable = ch.type === 'receive';
