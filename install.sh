@@ -385,11 +385,11 @@ create_full_backup() {
     fi
 
     # Offline PGlite SQL dump fallback if service is stopped or endpoint protected
+    local stopped_for_backup=0
     if [ "$sql_ok" -eq 0 ] && [ -f "${INSTALL_DIR}/postgres-engine.cjs" ] && command -v node >/dev/null 2>&1; then
         echo -e "${DIM}  -> Running offline PostgreSQL SQL dump generator...${NC}"
-        local was_running=0
         if systemctl is-active --quiet "${SERVICE_NAME}" 2>/dev/null; then
-            was_running=1
+            stopped_for_backup=1
             systemctl stop "${SERVICE_NAME}" >/dev/null 2>&1 || true
             sleep 1
         fi
@@ -410,10 +410,6 @@ create_full_backup() {
         ") 2>/dev/null && [ -s "${sql_file}" ]; then
             sql_ok=1
         fi
-
-        if [ "$was_running" -eq 1 ]; then
-            systemctl start "${SERVICE_NAME}" >/dev/null 2>&1 || true
-        fi
     fi
 
     if [ "$sql_ok" -eq 1 ]; then
@@ -425,20 +421,42 @@ create_full_backup() {
     fi
 
     # 2. Full Application + Data Archive (.tar.gz)
+    local tar_ok=0
     if [ -d "${INSTALL_DIR}" ]; then
         echo -e "${DIM}  -> Archiving application data, PostgreSQL files, and configuration...${NC}"
-        if tar -czf "${tar_file}" \
+        local tar_err=""
+        local tar_rc=0
+        tar_err=$(tar --warning=no-file-changed --warning=no-file-removed --ignore-failed-read \
+            -czf "${tar_file}" \
             --exclude='node_modules' \
             --exclude='.git' \
             --exclude='release' \
+            --exclude='release-client' \
+            --exclude='release-server' \
             --exclude='src-tauri/target' \
-            -C "$(dirname "${INSTALL_DIR}")" "$(basename "${INSTALL_DIR}")" 2>/dev/null; then
+            -C "$(dirname "${INSTALL_DIR}")" "$(basename "${INSTALL_DIR}")" 2>&1) || tar_rc=$?
+
+        # GNU tar returns 0 on clean archive and 1 if a live file changed while reading
+        if { [ "$tar_rc" -eq 0 ] || [ "$tar_rc" -eq 1 ]; } && [ -s "${tar_file}" ] && gzip -t "${tar_file}" 2>/dev/null; then
             chmod 600 "${tar_file}"
             echo -e "${GREEN}  [OK] Full Data Archive     : ${tar_file} ($(du -h "${tar_file}" | cut -f1))${NC}"
+            tar_ok=1
         else
-            echo -e "${RED}  [ERROR] Failed to create .tar.gz archive!${NC}"
-            return 1
+            rm -f "${tar_file}"
+            echo -e "${RED}  [ERROR] Failed to create .tar.gz archive (exit code: ${tar_rc})!${NC}"
+            [ -n "$tar_err" ] && echo -e "${YELLOW}  [DETAIL] ${tar_err}${NC}"
         fi
+    else
+        tar_ok=1
+    fi
+
+    # Restore service if we stopped it for a clean snapshot
+    if [ "$stopped_for_backup" -eq 1 ]; then
+        systemctl start "${SERVICE_NAME}" >/dev/null 2>&1 || true
+    fi
+
+    if [ "$tar_ok" -ne 1 ]; then
+        return 1
     fi
 
     # 3. Preserve Offline SSL Root CA (for Iran-Resilient SSL longevity)
