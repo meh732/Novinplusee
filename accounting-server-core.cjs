@@ -373,23 +373,27 @@ async function setupAccountingServerCore(app, options = {}) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
 
-    const reqOrigin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
-    if (reqOrigin && req.path.startsWith('/api/')) {
+    const isAllowedOriginValue = (originVal) => {
+      if (!originVal) return false;
       const host = String(req.get('host') || '');
       const fwdHost = String(req.get('x-forwarded-host') || '');
       const isSameHost =
-        reqOrigin === `http://${host}` ||
-        reqOrigin === `https://${host}` ||
-        (fwdHost && (reqOrigin === `https://${fwdHost}` || reqOrigin === `http://${fwdHost}`));
+        originVal === `http://${host}` ||
+        originVal === `https://${host}` ||
+        (fwdHost && (originVal === `https://${fwdHost}` || originVal === `http://${fwdHost}`));
       const isLanOrigin =
         /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(
-          reqOrigin
+          originVal
         );
-      const isAllowlisted = explicitCorsOrigins.has(reqOrigin.toLowerCase());
-      if (isSameHost || isLanOrigin || isAllowlisted) {
-        res.header('Access-Control-Allow-Origin', reqOrigin);
-        res.header('Vary', 'Origin');
-      }
+      const isAllowlisted = explicitCorsOrigins.has(originVal.toLowerCase());
+      return Boolean(isSameHost || isLanOrigin || isAllowlisted);
+    };
+
+    const reqOrigin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+    if (reqOrigin && req.path.startsWith('/api/') && isAllowedOriginValue(reqOrigin)) {
+      res.header('Access-Control-Allow-Origin', reqOrigin);
+      res.header('Access-Control-Allow-Credentials', 'true');
+      res.header('Vary', 'Origin');
     }
 
     res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
@@ -463,6 +467,68 @@ async function setupAccountingServerCore(app, options = {}) {
     }
   }, 30000);
   if (sseTicketCleanup.unref) sseTicketCleanup.unref();
+
+  const PWA_SESSION_COOKIE_NAME = 'meh_pwa_session';
+
+  function isOriginTrustedForCookie(req) {
+    const reqOrigin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+    if (!reqOrigin) return true;
+    const host = String(req.get('host') || '');
+    const fwdHost = String(req.get('x-forwarded-host') || '');
+    const isSameHost =
+      reqOrigin === `http://${host}` ||
+      reqOrigin === `https://${host}` ||
+      (fwdHost && (reqOrigin === `https://${fwdHost}` || reqOrigin === `http://${fwdHost}`));
+    const isLanOrigin =
+      /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/i.test(
+        reqOrigin
+      );
+    const isAllowlisted = explicitCorsOrigins.has(reqOrigin.toLowerCase());
+    return Boolean(isSameHost || isLanOrigin || isAllowlisted);
+  }
+
+  function extractPwaSessionCookie(req) {
+    const rawCookie = String(req.headers.cookie || '');
+    if (!rawCookie) return '';
+    const parts = rawCookie.split(';');
+    for (const part of parts) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const key = part.slice(0, idx).trim();
+      if (key === PWA_SESSION_COOKIE_NAME) {
+        try {
+          return decodeURIComponent(part.slice(idx + 1).trim());
+        } catch {
+          return '';
+        }
+      }
+    }
+    return '';
+  }
+
+  function buildPwaCookieHeader(req, token, maxAgeSec) {
+    const isHttps = Boolean(req.secure || String(req.get('x-forwarded-proto') || '').includes('https'));
+    const attrs = [
+      `${PWA_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+      'Path=/',
+      'HttpOnly',
+      `Max-Age=${maxAgeSec}`,
+    ];
+    if (isHttps) {
+      attrs.push('Secure', 'SameSite=None', 'Partitioned');
+    } else {
+      attrs.push('SameSite=Lax');
+    }
+    return attrs.join('; ');
+  }
+
+  function setPwaSessionCookie(req, res, token) {
+    res.append('Set-Cookie', buildPwaCookieHeader(req, token, 30 * 24 * 60 * 60));
+  }
+
+  function clearPwaSessionCookie(req, res) {
+    res.append('Set-Cookie', buildPwaCookieHeader(req, '', 0));
+  }
 
   function extractBearerToken(req) {
     const authHeader = String(req.headers.authorization || '');
@@ -1282,12 +1348,30 @@ async function setupAccountingServerCore(app, options = {}) {
   app.get('/api/auth/status', async (req, res) => {
     try {
       const status = await pgEngine.getAuthStatus();
-      const user = status.hasUsers ? await resolveRequestUser(req) : null;
+      let user = status.hasUsers ? await resolveRequestUser(req) : null;
+      let restoredToken = null;
+
+      // Only restore persisted HttpOnly cookie session for Mobile/PWA requests with trusted origin
+      const allowPersistRestore = String(req.query?.persist || '') === '1';
+      if (status.hasUsers && !user && allowPersistRestore && isOriginTrustedForCookie(req)) {
+        const cookieToken = extractPwaSessionCookie(req);
+        if (cookieToken && !cookieToken.startsWith('meh_live_')) {
+          const cookieUser = await pgEngine.verifySessionToken(cookieToken);
+          if (cookieUser) {
+            user = cookieUser;
+            restoredToken = cookieToken;
+          } else {
+            clearPwaSessionCookie(req, res);
+          }
+        }
+      }
+
       res.json({
         ok: true,
         hasUsers: status.hasUsers,
         userCount: status.userCount,
         user,
+        ...(restoredToken ? { token: restoredToken, restoredFromCookie: true } : {}),
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err?.message || 'خطا در بررسی وضعیت کاربران' });
@@ -1296,8 +1380,17 @@ async function setupAccountingServerCore(app, options = {}) {
 
   app.post('/api/auth/bootstrap-admin', async (req, res) => {
     try {
-      const { username, fullName, password } = req.body || {};
+      const { username, fullName, password, persistSession } = req.body || {};
+      const shouldPersist = Boolean(persistSession);
       const result = await pgEngine.bootstrapAdmin({ username, fullName, password });
+      let sessionToken = result.token;
+      if (shouldPersist) {
+        await pgEngine.revokeSessionToken(result.token);
+        sessionToken = await pgEngine.createSessionForUser(result.user.id, 30);
+        setPwaSessionCookie(req, res, sessionToken);
+      } else {
+        clearPwaSessionCookie(req, res);
+      }
       await pgEngine.appendAuditLog({
         userId: result.user.id,
         username: result.user.username,
@@ -1308,7 +1401,7 @@ async function setupAccountingServerCore(app, options = {}) {
         entityLabel: `تعریف مدیر کل (${result.user.username})`,
         details: 'فعال‌سازی سیستم احراز هویت رمزنگاری‌شده و تعریف مدیر کل اولیه',
       });
-      res.status(201).json({ ok: true, token: result.token, user: result.user });
+      res.status(201).json({ ok: true, token: sessionToken, user: result.user });
     } catch (err) {
       res.status(err?.statusCode || 400).json({ ok: false, error: err?.message || 'خطا در ایجاد مدیر کل' });
     }
@@ -1318,6 +1411,7 @@ async function setupAccountingServerCore(app, options = {}) {
     try {
       const username = String(req.body?.username || '').trim().toLowerCase();
       const password = String(req.body?.password || '');
+      const shouldPersist = Boolean(req.body?.persistSession);
       const rateKey = `${req.ip || 'local'}:${username}`;
       if (!checkLoginRateLimit(rateKey).allowed) {
         res.status(429).json({
@@ -1327,11 +1421,21 @@ async function setupAccountingServerCore(app, options = {}) {
         return;
       }
 
-      const authRes = await pgEngine.authenticateUser({ username, password });
+      const authRes = await pgEngine.authenticateUser({
+        username,
+        password,
+        persistSession: shouldPersist,
+      });
       if (!authRes) {
         recordFailedLogin(rateKey);
         res.status(401).json({ ok: false, error: 'نام کاربری یا رمز عبور نادرست است.' });
         return;
+      }
+
+      if (shouldPersist) {
+        setPwaSessionCookie(req, res, authRes.token);
+      } else {
+        clearPwaSessionCookie(req, res);
       }
 
       clearFailedLogin(rateKey);
@@ -1343,7 +1447,7 @@ async function setupAccountingServerCore(app, options = {}) {
         actionType: 'login',
         module: 'users_audit',
         entityLabel: `ورود کاربر ${authRes.user.fullName}`,
-        details: `ورود موفق با نام کاربری ${authRes.user.username}`,
+        details: `ورود موفق با نام کاربری ${authRes.user.username}${shouldPersist ? ' (نشست ماندگار موبایل/PWA)' : ' (نشست موقت دسکتاپ)'}`,
       });
 
       res.json({ ok: true, token: authRes.token, user: authRes.user });
@@ -1354,11 +1458,17 @@ async function setupAccountingServerCore(app, options = {}) {
 
   app.post('/api/auth/logout', async (req, res) => {
     try {
-      const token = extractBearerToken(req);
-      const user = token ? await pgEngine.verifySessionToken(token) : null;
-      if (token) {
-        await pgEngine.revokeSessionToken(token);
+      const bearerToken = extractBearerToken(req);
+      const cookieToken = isOriginTrustedForCookie(req) ? extractPwaSessionCookie(req) : '';
+      const tokensToRevoke = Array.from(new Set([bearerToken, cookieToken].filter(Boolean)));
+      let user = null;
+      for (const tok of tokensToRevoke) {
+        if (!user) {
+          user = await pgEngine.verifySessionToken(tok);
+        }
+        await pgEngine.revokeSessionToken(tok);
       }
+      clearPwaSessionCookie(req, res);
       if (user) {
         await pgEngine.appendAuditLog({
           userId: user.id,
@@ -1373,6 +1483,7 @@ async function setupAccountingServerCore(app, options = {}) {
       }
       res.json({ ok: true });
     } catch {
+      clearPwaSessionCookie(req, res);
       res.json({ ok: true });
     }
   });

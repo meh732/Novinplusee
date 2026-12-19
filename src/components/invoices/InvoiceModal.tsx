@@ -24,6 +24,7 @@ import {
   YARN_SECONDARY_UNIT,
   getDefaultFabricPackageType,
   getProductKind,
+  isFabricProduct,
   isYarnProduct,
 } from '../../utils/productUnits';
 import { buildWarehouseTree, flattenWarehouseTree } from '../../utils/warehouseUtils';
@@ -55,6 +56,7 @@ import { SearchableProductSelect } from '../common/SearchableProductSelect';
 
 interface InvoiceModalProps {
   initialType?: InvoiceType;
+  skipTypeSelector?: boolean;
   invoiceToEdit?: Invoice | null;
   prefillFromDispatch?: DispatchOrder | null;
   prefillFromReceipt?: WarehouseReceipt | null;
@@ -66,6 +68,7 @@ interface InvoiceModalProps {
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   initialType = 'sales',
+  skipTypeSelector = false,
   invoiceToEdit,
   prefillFromDispatch,
   prefillFromReceipt,
@@ -113,6 +116,11 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
   // Mobile active tab view
   const [mobileTab, setMobileTab] = useState<'info' | 'items' | 'settlement'>('items');
+
+  // Show Purchase vs Sales selector FIRST when creating a blank invoice
+  const [showTypeSelector, setShowTypeSelector] = useState<boolean>(
+    !invoiceToEdit && !prefillFromDispatch && !prefillFromReceipt && !skipTypeSelector
+  );
 
   // Invoice basic details
   const [invoiceType, setInvoiceType] = useState<InvoiceType>(
@@ -997,26 +1005,67 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       return;
     }
 
-    // Enforce Warehouse Receipt Before Purchase policy (configured in Company Settings)
+    // Enforce strict fabric sales workflow: fabric MUST be sold via a finalized Dispatch Order (حواله خروج → رسید خروج → فاکتور فروش)
+    if (!invoiceToEdit && invoiceType === 'sales') {
+      const fabricItems = rawValidItems.filter((it) => {
+        const existingPrd =
+          products.find((p) => p.id === it.productId) ||
+          products.find((p) => p.title.trim() === it.productTitle.trim());
+        return isFabricProduct(existingPrd || { title: it.productTitle, unit: it.unit });
+      });
+
+      if (fabricItems.length > 0 && (!linkedDispatch || linkedDispatch.status !== 'warehouse_finalized')) {
+        const names = fabricItems.map((b) => b.productTitle || 'پارچه').join('، ');
+        setFormError(
+          `فروش پارچه («${names}») بدون حواله خروج و نهایی‌سازی رسید خروج انبار امکان‌پذیر نیست. ابتدا در بخش «انبارداری ← حواله خروج / بیجک» حواله صادر و رسید خروج را نهایی کنید، سپس فاکتور فروش را از روی همان حواله ثبت نمایید.`
+        );
+        setMobileTab('items');
+        return;
+      }
+    }
+
+    // Enforce Warehouse Receipt Before Purchase policy:
+    // - Fabric (پارچه): ALWAYS requires a Warehouse Receipt (رسید انبار و باسکول) first.
+    // - Yarn (نخ): Exempt ONLY when settings.warehouseWorkflow.exemptYarnFromReceipt is enabled.
+    // - Other items: Follow settings.warehouseWorkflow.requireReceiptBeforePurchase.
     const requireReceiptBeforePurchase =
       settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true;
     const exemptYarnFromReceipt = settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true;
 
-    if (!invoiceToEdit && invoiceType === 'purchase' && !linkedReceipt && requireReceiptBeforePurchase) {
-      const blockedItems = rawValidItems.filter((it) => {
+    if (!invoiceToEdit && invoiceType === 'purchase' && !linkedReceipt) {
+      const fabricWithoutReceipt = rawValidItems.filter((it) => {
         const existingPrd =
           products.find((p) => p.id === it.productId) ||
           products.find((p) => p.title.trim() === it.productTitle.trim());
-        if (!exemptYarnFromReceipt) return true;
-        return !isYarnProduct(existingPrd || { title: it.productTitle, unit: it.unit });
+        return isFabricProduct(existingPrd || { title: it.productTitle, unit: it.unit });
       });
 
-      if (blockedItems.length > 0) {
-        const names = blockedItems.map((b) => b.productTitle || 'کالا').join('، ');
+      if (fabricWithoutReceipt.length > 0) {
+        const names = fabricWithoutReceipt.map((b) => b.productTitle || 'پارچه').join('، ');
         setFormError(
-          `طبق تنظیمات گردش‌کار انبار، ثبت فاکتور خرید برای «${names}» بدون رسید انبار (توزین روی باسکول) مجاز نیست. ابتدا در بخش «انبارداری ← رسید انبار و باسکول» رسید بزنید و سپس از همان رسید (یا کادر بالا) فاکتور خرید صادر کنید${
-            exemptYarnFromReceipt ? ' (در حال حاضر فقط خرید نخ بدون نیاز به رسید مجاز است)' : ''
-          }. این قانون در «تنظیمات شرکت» قابل تغییر است.`
+          `ثبت فاکتور خرید برای پارچه («${names}») بدون رسید انبار (توزین روی باسکول) مجاز نیست. ابتدا در بخش «انبارداری ← رسید انبار و باسکول» رسید ثبت کنید و سپس فاکتور خرید را از روی همان رسید صادر نمایید.`
+        );
+        setMobileTab('items');
+        return;
+      }
+
+      const otherBlockedItems = rawValidItems.filter((it) => {
+        const existingPrd =
+          products.find((p) => p.id === it.productId) ||
+          products.find((p) => p.title.trim() === it.productTitle.trim());
+        const isYarn = isYarnProduct(existingPrd || { title: it.productTitle, unit: it.unit });
+        if (isYarn) {
+          return !exemptYarnFromReceipt;
+        }
+        return requireReceiptBeforePurchase;
+      });
+
+      if (otherBlockedItems.length > 0) {
+        const names = otherBlockedItems.map((b) => b.productTitle || 'کالا').join('، ');
+        setFormError(
+          `طبق تنظیمات گردش‌کار انبار، ثبت فاکتور خرید برای «${names}» بدون رسید انبار مجاز نیست. ابتدا در بخش «انبارداری ← رسید انبار و باسکول» رسید ثبت کنید${
+            exemptYarnFromReceipt ? ' (در حال حاضر خرید نخ بدون نیاز به رسید مجاز است)' : ''
+          }. این قانون برای نخ و سایر کالاها در «تنظیمات شرکت» قابل تغییر است.`
         );
         setMobileTab('items');
         return;
@@ -1171,12 +1220,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 <h3 className="font-bold text-[#171717] text-xs sm:text-sm leading-none">
                   {invoiceToEdit
                     ? `ویرایش فاکتور شماره ${invoiceToEdit.invoiceNumber}`
+                    : showTypeSelector
+                    ? 'انتخاب نوع فاکتور'
                     : prefillFromDispatch
-                    ? `ثبت فاکتور از حواله خروج #${prefillFromDispatch.dispatchNumber}`
+                    ? `ثبت فاکتور فروش از حواله خروج #${prefillFromDispatch.dispatchNumber}`
                     : linkedReceipt
                     ? `ثبت فاکتور خرید از رسید انبار #${linkedReceipt.receiptNumber}`
-                    : 'ثبت فاکتور جدید'}
+                    : invoiceType === 'purchase'
+                    ? 'ثبت فاکتور خرید جدید'
+                    : invoiceType === 'sales'
+                    ? 'ثبت فاکتور فروش جدید'
+                    : invoiceType === 'sales_return'
+                    ? 'ثبت مرجوعی از فروش'
+                    : 'ثبت مرجوعی از خرید'}
                 </h3>
+                {!invoiceToEdit && !prefillFromDispatch && !prefillFromReceipt && !showTypeSelector && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormError(null);
+                      setShowTypeSelector(true);
+                    }}
+                    className="text-[11px] font-semibold text-[#0F5C52] hover:text-[#0B463E] bg-[#ECF5F3] hover:bg-[#DDF0EC] px-2 py-0.5 rounded-md border border-[#C6E2DC] transition"
+                  >
+                    تغییر نوع فاکتور
+                  </button>
+                )}
                 {prefillFromDispatch ? (
                   <span className="bg-[#ECF5F3] text-[#0F5C52] text-[10px] font-semibold px-2 py-0.5 rounded-md border border-[#C6E2DC] tabular-nums">
                     {prefillFromDispatch.scannedRolls.length} بارکد/طاقه —{' '}
@@ -1193,15 +1262,17 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       .toFixed(2)}{' '}
                     کیلوگرم (بدون تکرار در موجودی)
                   </span>
-                ) : (
+                ) : !showTypeSelector ? (
                   <span className="bg-[#ECF5F3] text-[#0F5C52] text-[10px] font-semibold px-1.5 py-0.5 rounded border border-[#C6E2DC] hidden md:inline-flex items-center gap-1">
                     <CornerDownLeft className="w-3 h-3" />
                     ورود سریع با Enter
                   </span>
-                )}
+                ) : null}
               </div>
               <span className="text-[10px] sm:text-[11px] text-[#5C5C57] hidden sm:inline-block mt-0.5">
-                {prefillFromDispatch
+                {showTypeSelector
+                  ? 'ابتدا مشخص کنید فاکتور خرید ثبت می‌کنید یا فاکتور فروش'
+                  : prefillFromDispatch
                   ? 'وزن‌های دقیق بارکدهای انتخاب‌شده قرار داده شده است؛ فی، تخفیف و تسویه را بررسی و ثبت کنید'
                   : linkedReceipt
                   ? 'موجودی انبار قبلاً در رسید ثبت شده است؛ این فاکتور فقط قیمت خرید، سند حسابداری و تسویه را ثبت می‌کند'
@@ -1256,6 +1327,107 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           </div>
         )}
 
+        {showTypeSelector ? (
+          <div className="flex-1 overflow-y-auto p-5 sm:p-8 flex flex-col justify-center bg-[#FBFBF9]">
+            <div className="max-w-2xl mx-auto w-full space-y-6">
+              <div className="text-center space-y-1.5">
+                <h4 className="text-base sm:text-lg font-bold text-[#171717]">
+                  چه نوع فاکتوری می‌خواهید ثبت کنید؟
+                </h4>
+                <p className="text-xs text-[#5C5C57]">
+                  ابتدا خرید یا فروش را انتخاب کنید تا فرم و قوانین گردش‌کار انبار متناسب با آن باز شود.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <button
+                  type="button"
+                  id="btn-choose-invoice-purchase"
+                  onClick={() => {
+                    setInvoiceType('purchase');
+                    setLinkedDispatch(null);
+                    setSelectedContactId('');
+                    setFormError(null);
+                    setShowTypeSelector(false);
+                  }}
+                  className="group text-right p-5 bg-white border-2 border-[#E5E5DF] hover:border-[#B45309] rounded-2xl transition shadow-xs hover:shadow-md flex flex-col gap-3"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-amber-50 text-[#B45309] group-hover:bg-[#B45309] group-hover:text-white flex items-center justify-center transition border border-amber-200">
+                    <Scale className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-base font-bold text-[#171717]">فاکتور خرید</div>
+                    <p className="text-xs text-[#5C5C57] leading-relaxed">
+                      ثبت خرید از تامین‌کننده. خرید <strong>پارچه</strong> همیشه نیازمند رسید انبار و باسکول است؛ خرید <strong>نخ</strong> طبق تنظیمات می‌تواند بدون رسید ثبت شود.
+                    </p>
+                  </div>
+                  <div className="text-[11px] font-bold text-[#B45309] mt-auto pt-1">
+                    ورود به فرم فاکتور خرید ←
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-choose-invoice-sales"
+                  onClick={() => {
+                    setInvoiceType('sales');
+                    setLinkedReceipt(null);
+                    setSelectedContactId('');
+                    setFormError(null);
+                    setShowTypeSelector(false);
+                  }}
+                  className="group text-right p-5 bg-white border-2 border-[#E5E5DF] hover:border-[#0F5C52] rounded-2xl transition shadow-xs hover:shadow-md flex flex-col gap-3"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-[#ECF5F3] text-[#0F5C52] group-hover:bg-[#0F5C52] group-hover:text-white flex items-center justify-center transition border border-[#C6E2DC]">
+                    <ShoppingCart className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-base font-bold text-[#171717]">فاکتور فروش</div>
+                    <p className="text-xs text-[#5C5C57] leading-relaxed">
+                      ثبت فروش به مشتری. فروش <strong>پارچه</strong> تنها بر مبنای <strong>حواله خروج و رسید خروج نهایی‌شده</strong> انجام می‌شود.
+                    </p>
+                  </div>
+                  <div className="text-[11px] font-bold text-[#0F5C52] mt-auto pt-1">
+                    ورود به فرم فاکتور فروش ←
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-[#EFEFEA]">
+                <span className="text-[11px] text-[#8A8A82]">سایر موارد:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvoiceType('sales_return');
+                    setLinkedReceipt(null);
+                    setLinkedDispatch(null);
+                    setSelectedContactId('');
+                    setFormError(null);
+                    setShowTypeSelector(false);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-[#B91C1C] bg-white hover:bg-[#FEF2F2] border border-[#E5E5DF] rounded-lg transition"
+                >
+                  مرجوعی از فروش
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvoiceType('purchase_return');
+                    setLinkedReceipt(null);
+                    setLinkedDispatch(null);
+                    setSelectedContactId('');
+                    setFormError(null);
+                    setShowTypeSelector(false);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-[#5C5C57] bg-white hover:bg-[#F2F2EE] border border-[#E5E5DF] rounded-lg transition"
+                >
+                  مرجوعی از خرید
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Mobile Navigation Tabs (Shown on small screens for easy mobile touch) */}
         <div className="sm:hidden flex border-b border-slate-200 bg-slate-100 shrink-0 text-xs font-bold">
           <button
@@ -1309,24 +1481,27 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             </div>
           )}
 
-          {/* Optional Attach Dispatch Order Picker (for new sales invoices) */}
-          {!invoiceToEdit &&
-            !prefillFromDispatch &&
-            invoiceType === 'sales' &&
-            dispatchOrders.some((d) => d.status !== 'invoiced' && d.scannedRolls.length > 0) && (
-              <div className="p-3 bg-[#ECF5F3] border border-[#C6E2DC] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="text-[#0F5C52] font-semibold">
-                  الصاق حواله خروج انبار به فاکتور فروش (اختیاری):
-                </div>
-                <select
-                  value={linkedDispatch?.id || ''}
-                  onChange={(e) => handleAttachDispatchOrder(e.target.value)}
-                  className="bg-white border border-[#C6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#171717] outline-hidden focus:border-[#0F5C52] sm:min-w-[260px]"
-                >
-                  <option value="">-- بدون الصاق حواله --</option>
-                  {dispatchOrders
-                    .filter((d) => d.status !== 'invoiced' && d.scannedRolls.length > 0)
-                    .map((d) => {
+          {/* Finalized Dispatch Order Picker (MANDATORY for fabric sales) */}
+          {!invoiceToEdit && !prefillFromDispatch && invoiceType === 'sales' && (() => {
+            const finalizedDispatches = dispatchOrders.filter(
+              (d) => d.status === 'warehouse_finalized' && d.scannedRolls.length > 0
+            );
+            const pendingDispatchesCount = dispatchOrders.filter(
+              (d) => d.status === 'pending_warehouse' || d.status === 'scanning'
+            ).length;
+            return (
+              <div className="p-3 bg-[#ECF5F3] border border-[#C6E2DC] rounded-xl space-y-2 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-[#0F5C52] font-bold">
+                    مبنا قراردادن حواله خروج نهایی‌شده (برای فروش پارچه الزامی):
+                  </div>
+                  <select
+                    value={linkedDispatch?.id || ''}
+                    onChange={(e) => handleAttachDispatchOrder(e.target.value)}
+                    className="bg-white border border-[#C6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#171717] outline-hidden focus:border-[#0F5C52] sm:min-w-[290px]"
+                  >
+                    <option value="">-- بدون حواله خروج (فقط غیرپارچه) --</option>
+                    {finalizedDispatches.map((d) => {
                       const wt = d.scannedRolls
                         .reduce((s, r) => s + (Number(r.weightKg) || 0), 0)
                         .toFixed(2);
@@ -1336,9 +1511,24 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                         </option>
                       );
                     })}
-                </select>
+                  </select>
+                </div>
+                {!linkedDispatch && (
+                  <div className="text-[11px] text-[#0F5C52]/90">
+                    فروش <strong>پارچه</strong> فقط بر مبنای حواله خروج با رسید خروج نهایی‌شده مجاز است.
+                    {finalizedDispatches.length === 0 && (
+                      <span>
+                        {' '}در حال حاضر حواله نهایی‌شده‌ای برای صدور فاکتور موجود نیست
+                        {pendingDispatchesCount > 0
+                          ? ` (${pendingDispatchesCount} حواله در انبار منتظر اسکن و نهایی‌سازی رسید خروج است).`
+                          : '؛ ابتدا در بخش «انبارداری ← حواله خروج / بیجک» حواله صادر و رسید خروج را نهایی کنید.'}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            );
+          })()}
 
           {/* Purchase Warehouse Receipt Picker + Destination Warehouse Selector */}
           {!invoiceToEdit && invoiceType === 'purchase' && (
@@ -1346,7 +1536,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-[#0F5C52] font-bold">
                   <Scale className="w-4 h-4 shrink-0" />
-                  <span>مبنا قراردادن رسید انبار (توزین‌شده روی باسکول):</span>
+                  <span>مبنا قراردادن رسید انبار (برای خرید پارچه الزامی):</span>
                 </div>
                 <select
                   value={linkedReceipt?.id || ''}
@@ -1354,7 +1544,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   disabled={Boolean(prefillFromReceipt)}
                   className="bg-white border border-[#C6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#171717] outline-hidden focus:border-[#0F5C52] sm:min-w-[290px]"
                 >
-                  <option value="">-- بدون رسید انبار (خرید مستقیم) --</option>
+                  <option value="">-- بدون رسید انبار (فقط نخ طبق تنظیمات) --</option>
                   {warehouseReceipts
                     .filter((r) => r.status === 'open' && r.items.length > 0)
                     .map((r) => {
@@ -1373,17 +1563,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#EFEFEA]">
                   <div className="flex items-center gap-1.5 text-[11px] text-[#5C5C57]">
                     <WarehouseIcon className="w-3.5 h-3.5 text-[#0F5C52] shrink-0" />
-                    {(settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true) ? (
-                      <span>
-                        {(settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true)
-                          ? 'خرید مستقیم فقط برای «نخ» مجاز است؛ برای پارچه ابتدا در بخش رسید انبار و باسکول توزین کنید (قابل تغییر در تنظیمات شرکت).'
-                          : 'طبق تنظیمات شرکت، تمام خریدها باید از روی رسید انبار ثبت شوند.'}
-                      </span>
-                    ) : (
-                      <span>
-                        در خرید مستقیم، به ازای هر ردیف پارچه به‌صورت خودکار ۱ لیبل QR صادر می‌شود.
-                      </span>
-                    )}
+                    <span>
+                      خرید <strong>پارچه</strong> همیشه نیازمند رسید انبار و باسکول است.{' '}
+                      {(settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true)
+                        ? 'خرید «نخ» بدون نیاز به رسید انبار مجاز است (قابل تغییر در تنظیمات شرکت).'
+                        : 'طبق تنظیمات شرکت، خرید «نخ» نیز نیازمند رسید انبار است.'}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="text-[11px] font-bold text-[#171717]">انبار مقصد:</span>
@@ -1392,10 +1577,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       onChange={(e) => setSelectedWarehouseId(e.target.value)}
                       className="bg-white border border-[#D4D4CC] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#171717] outline-hidden focus:border-[#0F5C52]"
                     >
-                      {flatWarehouses.map(({ node, depth }) => (
-                        <option key={node.id} value={node.id}>
-                          {'— '.repeat(depth)}
-                          {node.name}
+                      {flatWarehouses.map((n) => (
+                        <option key={n.warehouse.id} value={n.warehouse.id}>
+                          {'— '.repeat(n.depth)}
+                          {n.warehouse.name}
                         </option>
                       ))}
                     </select>
@@ -1414,7 +1599,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 <select
                   id="input-invoice-type"
                   value={invoiceType}
-                  onChange={(e) => setInvoiceType(e.target.value as InvoiceType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as InvoiceType;
+                    setInvoiceType(nextType);
+                    if (nextType !== 'sales') setLinkedDispatch(null);
+                    if (nextType !== 'purchase') setLinkedReceipt(null);
+                    setFormError(null);
+                  }}
                   onKeyDown={(e) => handleKeyDown(e, 'input-invoice-number')}
                   className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-bold focus:border-indigo-500 outline-hidden"
                 >
@@ -1719,14 +1910,17 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {items.map((row, idx) => {
                     const matchedProduct = products.find((p) => p.id === row.productId);
-                    const showDirectRollControls =
+                    const hasRowProduct = Boolean(row.productId || row.productTitle.trim());
+                    const rowIsFabric =
+                      hasRowProduct &&
+                      isFabricProduct(matchedProduct || { title: row.productTitle, unit: row.unit });
+                    const warnPurchaseFabricNoReceipt =
+                      !invoiceToEdit && invoiceType === 'purchase' && !linkedReceipt && rowIsFabric;
+                    const warnSalesFabricNoDispatch =
                       !invoiceToEdit &&
-                      invoiceType === 'purchase' &&
-                      !linkedReceipt &&
-                      Boolean(row.productId || row.productTitle.trim()) &&
-                      !isYarnProduct(matchedProduct || { title: row.productTitle, unit: row.unit });
-                    const rowPkg = row.fabricDetails?.packageType || 'طاقه';
-                    const rowColor = row.fabricDetails?.colors?.[0] || 'خام';
+                      invoiceType === 'sales' &&
+                      (!linkedDispatch || linkedDispatch.status !== 'warehouse_finalized') &&
+                      rowIsFabric;
 
                     return (
                     <tr key={row.id} className="hover:bg-slate-50/80 transition">
@@ -1759,35 +1953,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                           }}
                           onKeyDown={(e) => handleKeyDown(e, `input-item-${idx}-qty`)}
                         />
-                        {showDirectRollControls && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC] font-semibold">
-                              <QrCode className="w-3 h-3" />
-                              ۱ لیبل QR برای این ردیف
-                            </span>
-                            <div className="inline-flex rounded border border-[#D4D4CC] overflow-hidden bg-white">
-                              {FABRIC_SECONDARY_UNITS.map((pkg) => (
-                                <button
-                                  key={pkg}
-                                  type="button"
-                                  onClick={() => updateItemFabricMeta(idx, { packageType: pkg })}
-                                  className={`px-1.5 py-0.5 font-bold transition ${
-                                    rowPkg === pkg
-                                      ? 'bg-[#0F5C52] text-white'
-                                      : 'text-[#5C5C57] hover:bg-[#F7F7F5]'
-                                  }`}
-                                >
-                                  {pkg}
-                                </button>
-                              ))}
-                            </div>
-                            <input
-                              type="text"
-                              value={rowColor}
-                              onChange={(e) => updateItemFabricMeta(idx, { color: e.target.value })}
-                              placeholder="رنگ..."
-                              className="w-20 bg-white border border-[#D4D4CC] rounded px-1.5 py-0.5 text-[10px] outline-hidden focus:border-[#0F5C52]"
-                            />
+                        {warnPurchaseFabricNoReceipt && (
+                          <div className="mt-1.5 flex items-center gap-1 text-[10px] font-semibold text-[#B45309] bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span>خرید پارچه بدون رسید انبار (باسکول) مجاز نیست</span>
+                          </div>
+                        )}
+                        {warnSalesFabricNoDispatch && (
+                          <div className="mt-1.5 flex items-center gap-1 text-[10px] font-semibold text-[#B91C1C] bg-red-50 border border-red-200 rounded px-1.5 py-0.5">
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span>فروش پارچه نیازمند حواله خروج نهایی‌شده است</span>
                           </div>
                         )}
                         {row.description && linkedReceipt && (
@@ -1898,14 +2073,17 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             <div className="md:hidden space-y-2.5">
               {items.map((row, idx) => {
                 const matchedProduct = products.find((p) => p.id === row.productId);
-                const showDirectRollControls =
+                const hasRowProduct = Boolean(row.productId || row.productTitle.trim());
+                const rowIsFabric =
+                  hasRowProduct &&
+                  isFabricProduct(matchedProduct || { title: row.productTitle, unit: row.unit });
+                const warnPurchaseFabricNoReceipt =
+                  !invoiceToEdit && invoiceType === 'purchase' && !linkedReceipt && rowIsFabric;
+                const warnSalesFabricNoDispatch =
                   !invoiceToEdit &&
-                  invoiceType === 'purchase' &&
-                  !linkedReceipt &&
-                  Boolean(row.productId || row.productTitle.trim()) &&
-                  !isYarnProduct(matchedProduct || { title: row.productTitle, unit: row.unit });
-                const rowPkg = row.fabricDetails?.packageType || 'طاقه';
-                const rowColor = row.fabricDetails?.colors?.[0] || 'خام';
+                  invoiceType === 'sales' &&
+                  (!linkedDispatch || linkedDispatch.status !== 'warehouse_finalized') &&
+                  rowIsFabric;
 
                 return (
                 <div key={row.id} className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2 text-xs">
@@ -1955,33 +2133,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       }}
                       onKeyDown={(e) => handleKeyDown(e, `input-item-mobile-${idx}-qty`)}
                     />
-                    {showDirectRollControls && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC] font-semibold">
-                          <QrCode className="w-3 h-3" />
-                          ۱ لیبل QR
-                        </span>
-                        <div className="inline-flex rounded border border-[#D4D4CC] overflow-hidden bg-white">
-                          {FABRIC_SECONDARY_UNITS.map((pkg) => (
-                            <button
-                              key={pkg}
-                              type="button"
-                              onClick={() => updateItemFabricMeta(idx, { packageType: pkg })}
-                              className={`px-2 py-1 font-bold transition ${
-                                rowPkg === pkg ? 'bg-[#0F5C52] text-white' : 'text-[#5C5C57]'
-                              }`}
-                            >
-                              {pkg}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          type="text"
-                          value={rowColor}
-                          onChange={(e) => updateItemFabricMeta(idx, { color: e.target.value })}
-                          placeholder="رنگ..."
-                          className="w-24 bg-white border border-[#D4D4CC] rounded px-2 py-1 text-[11px] outline-hidden"
-                        />
+                    {warnPurchaseFabricNoReceipt && (
+                      <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-[#B45309] bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>خرید پارچه بدون رسید انبار (باسکول) مجاز نیست</span>
+                      </div>
+                    )}
+                    {warnSalesFabricNoDispatch && (
+                      <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-[#B91C1C] bg-red-50 border border-red-200 rounded-lg px-2 py-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>فروش پارچه نیازمند حواله خروج نهایی‌شده است</span>
                       </div>
                     )}
                   </div>
@@ -2624,6 +2785,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             </div>
           </div>
         </form>
+        </>
+        )}
       </div>
     </div>
   );

@@ -130,7 +130,7 @@ export const DispatchOrdersView: React.FC = () => {
     contactId: customers[0]?.id || '',
     date: getCurrentShamsiDate(),
     notes: '',
-    autoIssueInvoiceOnFinalize: false,
+    autoIssueInvoiceOnFinalize: true,
     sendToWarehouseBot: true,
   });
 
@@ -199,7 +199,7 @@ export const DispatchOrdersView: React.FC = () => {
       contactId: customers[0]?.id || contacts[0]?.id || '',
       date: getCurrentShamsiDate(),
       notes: '',
-      autoIssueInvoiceOnFinalize: false,
+      autoIssueInvoiceOnFinalize: true,
       sendToWarehouseBot: true,
     });
     setDraftLines([
@@ -1934,7 +1934,7 @@ export const DispatchOrdersView: React.FC = () => {
                     className="accent-[#0F5C52]"
                   />
                   <span>
-                    صدور خودکار فاکتور نسیه بلافاصله پس از نهایی‌سازی انباردار (در غیر این صورت در فرم ثبت فاکتور بررسی می‌کنید)
+                    در صورت تطابق دقیق ردیف‌ها و کالاهای رسید خروج با حواله، فاکتور فروش هم‌زمان و خودکار صادر شود (در غیر این صورت پس از بررسی، دستی ثبت می‌شود)
                   </span>
                 </label>
               </div>

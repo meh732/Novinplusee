@@ -6857,18 +6857,41 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       targetEntityId: order.id,
     });
 
-    // 4. If auto-issue invoice is enabled, place weights directly into Final Invoice and send to customer bots
-    if (finalizedOrder.autoIssueInvoiceOnFinalize) {
+    // 4. Auto-issue sales invoice ONLY when ALL dispatch rows & products match scanned rolls exactly
+    const lineIds = new Set(order.lines.map((ln) => ln.id));
+    const hasUnexpectedRoll = order.scannedRolls.some((r) => !lineIds.has(r.lineId));
+    const isExactMatch =
+      order.lines.length > 0 &&
+      !hasUnexpectedRoll &&
+      order.lines.every((ln) => {
+        const lineRolls = order.scannedRolls.filter((r) => r.lineId === ln.id);
+        const productMatches = lineRolls.every((r) => r.productId === ln.productId);
+        const expectedCount = Number(ln.requestedCount) || 0;
+        if (expectedCount > 0) {
+          return productMatches && lineRolls.length === expectedCount;
+        }
+        return productMatches && lineRolls.length > 0;
+      });
+
+    if (finalizedOrder.autoIssueInvoiceOnFinalize && isExactMatch) {
       const { invoice, botResults } = await createAndDispatchFinalInvoice(finalizedOrder, {
         sendToCustomerBot: Boolean(settings.botBackup?.autoSendInvoiceToCustomerBot ?? true),
       });
       return {
         success: true,
-        message: `خروج انبار نهایی شد، وزن‌ها در فاکتور #${invoice.invoiceNumber} ثبت گردید${
+        message: `خروج انبار نهایی شد و به دلیل تطابق دقیق کالاها و ردیف‌ها، فاکتور فروش #${invoice.invoiceNumber} به‌صورت خودکار صادر گردید${
           botResults.some((r) => r.success) ? ' و فایل فاکتور در ربات برای مشتری ارسال شد.' : '.'
         }`,
         finalInvoice: invoice,
         botResults,
+      };
+    }
+
+    if (finalizedOrder.autoIssueInvoiceOnFinalize && !isExactMatch) {
+      return {
+        success: true,
+        message:
+          'رسید خروج انبار نهایی شد، اما به دلیل عدم تطابق دقیق تعداد یا ردیف کالاهای اسکن‌شده با حواله، فاکتور فروش به‌صورت خودکار صادر نشد؛ می‌توانید پس از بررسی، فاکتور فروش را به‌صورت دستی ثبت کنید.',
       };
     }
 

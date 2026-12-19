@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { getServerUrl, setServerUrl, isTauriEnvironment } from '../../utils/apiConfig';
+import { getRememberedMobileUsername, isMobileOrPwaMode } from '../../utils/pwaEnv';
 
 interface LoginGateScreenProps {
   companyName?: string;
@@ -39,8 +40,9 @@ function normalizeServerInput(raw: string): string | null {
 export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({ companyName }) => {
   const { isLoading, authError, hasUsers, login, bootstrapAdmin, refreshAuthStatus } = useAuth();
 
+  const isMobilePwa = isMobileOrPwaMode();
   const [fullName, setFullName] = useState('مدیر کل سیستم');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(() => (isMobilePwa ? getRememberedMobileUsername() : ''));
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -308,7 +310,7 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({ companyName })
           </form>
         ) : (
           /* Standard Mandatory Login */
-          <form onSubmit={handleLoginSubmit} className="p-5 space-y-4">
+          <form onSubmit={handleLoginSubmit} autoComplete={isMobilePwa ? 'on' : 'off'} className="p-5 space-y-4">
             {error && (
               <div className="p-2.5 bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] rounded-xl text-xs font-semibold flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -322,8 +324,9 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({ companyName })
                 <User className="w-4 h-4 text-[#8A8A82] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
+                  name="username"
                   dir="ltr"
-                  autoComplete="username"
+                  autoComplete={isMobilePwa ? 'username' : 'off'}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="admin"
@@ -338,8 +341,9 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({ companyName })
                 <Lock className="w-4 h-4 text-[#8A8A82] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
                   dir="ltr"
-                  autoComplete="current-password"
+                  autoComplete={isMobilePwa ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -366,7 +370,9 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({ companyName })
             </button>
 
             <p className="text-[11px] text-center text-[#8A8A82] leading-relaxed">
-              دسترسی هر کاربر و ثبت گزارش عملکرد به‌صورت خودکار پس از ورود اعمال می‌شود.
+              {isMobilePwa
+                ? 'در نسخه موبایل و PWA نشست شما به‌صورت امن ذخیره می‌ماند تا نیاز به ورود مکرر نباشد.'
+                : 'در نسخه کامپیوتر جهت امنیت بیشتر، اطلاعات ورود و نشست پس از بستن صفحه ذخیره نمی‌ماند.'}
             </p>
           </form>
         )}

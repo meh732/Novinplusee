@@ -2327,7 +2327,7 @@ class UnifiedPostgresEngine {
       [id, cleanUsername, cleanFullName, passwordHash, JSON.stringify(permissions), createdAt]
     );
 
-    const token = await this.createSessionForUser(id);
+    const token = await this.createSessionForUser(id, 7);
     const user = {
       id,
       username: cleanUsername,
@@ -2341,11 +2341,12 @@ class UnifiedPostgresEngine {
     return { token, user };
   }
 
-  async createSessionForUser(userId) {
+  async createSessionForUser(userId, ttlDays = 7) {
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = sha256HexNode(rawToken);
     const now = Date.now();
-    const expiresAt = now + 7 * 24 * 60 * 60 * 1000; // 7 days
+    const safeDays = Number.isFinite(Number(ttlDays)) && Number(ttlDays) > 0 ? Math.min(90, Number(ttlDays)) : 7;
+    const expiresAt = now + safeDays * 24 * 60 * 60 * 1000;
     await this.query(
       `INSERT INTO user_sessions (token_hash, user_id, expires_at, created_at)
        VALUES ($1, $2, $3, $4)`,
@@ -2354,7 +2355,7 @@ class UnifiedPostgresEngine {
     return rawToken;
   }
 
-  async authenticateUser({ username, password }) {
+  async authenticateUser({ username, password, persistSession = false }) {
     await this.init();
     const cleanUsername = String(username || '').trim().toLowerCase();
     const cleanPassword = String(password || '');
@@ -2379,7 +2380,7 @@ class UnifiedPostgresEngine {
 
     const nowIso = new Date().toISOString();
     await this.query('UPDATE app_users SET last_login_at = $1 WHERE id = $2', [nowIso, row.id]);
-    const token = await this.createSessionForUser(row.id);
+    const token = await this.createSessionForUser(row.id, persistSession ? 30 : 7);
     const user = this.formatPublicUser({ ...row, last_login_at: nowIso });
     return { token, user };
   }

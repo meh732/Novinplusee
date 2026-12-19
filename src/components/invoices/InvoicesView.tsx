@@ -29,6 +29,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
   const [selectedInvoiceForEdit, setSelectedInvoiceForEdit] = useState<Invoice | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [modalDefaultType, setModalDefaultType] = useState<InvoiceType>('sales');
+  const [skipTypeSelector, setSkipTypeSelector] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Filter invoices
@@ -59,8 +60,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
     .filter((i) => i.type === 'purchase_return')
     .reduce((sum, i) => sum + i.grandTotal, 0);
 
-  const handleOpenCreate = (type: InvoiceType = 'sales') => {
+  const handleOpenCreate = (type: InvoiceType = 'sales', skipSelector = true) => {
     setModalDefaultType(type);
+    setSkipTypeSelector(skipSelector);
     setSelectedInvoiceForEdit(null);
     setShowCreateModal(true);
   };
@@ -85,20 +87,31 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
-            onClick={() => handleOpenCreate('sales')}
-            id="btn-new-sales-invoice"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-semibold transition whitespace-nowrap"
+            onClick={() => {
+              setSelectedInvoiceForEdit(null);
+              setModalDefaultType('sales');
+              setSkipTypeSelector(false);
+              setShowCreateModal(true);
+            }}
+            id="btn-new-invoice"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-semibold transition whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>فاکتور فروش جدید</span>
+            <span>ثبت فاکتور جدید</span>
           </button>
           <button
             onClick={() => handleOpenCreate('purchase')}
             id="btn-new-purchase-invoice"
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#FBFBF9] text-[#171717] border border-[#E5E5DF] rounded-lg text-xs font-semibold transition whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#FBFBF9] text-[#B45309] border border-[#E5E5DF] rounded-lg text-xs font-semibold transition whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5 text-[#5C5C57]" />
-            <span>فاکتور خرید</span>
+            <span>خرید</span>
+          </button>
+          <button
+            onClick={() => handleOpenCreate('sales')}
+            id="btn-new-sales-invoice"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-[#FBFBF9] text-[#0F5C52] border border-[#E5E5DF] rounded-lg text-xs font-semibold transition whitespace-nowrap"
+          >
+            <span>فروش</span>
           </button>
         </div>
       </div>
@@ -332,10 +345,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
       {showCreateModal && (
         <InvoiceModal
           initialType={modalDefaultType}
+          skipTypeSelector={skipTypeSelector}
           invoiceToEdit={selectedInvoiceForEdit}
           onClose={() => {
             setShowCreateModal(false);
             setSelectedInvoiceForEdit(null);
+            setSkipTypeSelector(false);
           }}
           onSavedAndPrint={(inv) => {
             setSelectedInvoiceForPrint(inv);

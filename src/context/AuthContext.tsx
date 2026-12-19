@@ -13,6 +13,11 @@ import {
   recordUserAuditEvent,
   setInMemoryAuthSession,
 } from '../utils/authSessionStore';
+import {
+  clearRememberedMobileUsername,
+  isMobileOrPwaMode,
+  setRememberedMobileUsername,
+} from '../utils/pwaEnv';
 
 export type PermissionActionKey =
   | 'canCreate'
@@ -102,10 +107,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshAuthStatus = useCallback(async () => {
     setIsLoading(true);
     setAuthError(null);
+    const persistMobile = isMobileOrPwaMode();
+    if (!persistMobile) {
+      clearRememberedMobileUsername();
+    }
     try {
-      const res = await fetch(getApiUrl('/api/auth/status'), {
+      const statusPath = persistMobile ? '/api/auth/status?persist=1' : '/api/auth/status';
+      const res = await fetch(getApiUrl(statusPath), {
         method: 'GET',
         headers: getAuthHeaders(),
+        credentials: persistMobile ? 'include' : 'same-origin',
       });
       if (!res.ok) {
         setAuthError('پاسخ معتبری از سرور احراز هویت دریافت نشد. لطفاً دوباره تلاش کنید.');
@@ -117,6 +128,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUserCount(Number(data.userCount || 0));
       if (!nextHasUsers) {
         syncMemorySession(null, null, false);
+      } else if (data.user && data.token && persistMobile) {
+        // Restored seamlessly from server-verified HttpOnly Mobile/PWA session cookie
+        syncMemorySession(String(data.token), data.user, true);
       } else if (data.user && sessionTokenRef.current) {
         setHasUsers(true);
         setCurrentUser(data.user);
@@ -143,15 +157,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     fullName: string;
     password: string;
   }): Promise<{ ok: boolean; error?: string }> => {
+    const persistMobile = isMobileOrPwaMode();
     try {
       const res = await fetch(getApiUrl('/api/auth/bootstrap-admin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        credentials: 'include',
+        body: JSON.stringify({ ...payload, persistSession: persistMobile }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         return { ok: false, error: data.error || 'خطا در ایجاد حساب مدیر کل' };
+      }
+      if (persistMobile) {
+        setRememberedMobileUsername(payload.username);
+      } else {
+        clearRememberedMobileUsername();
       }
       setUserCount(1);
       setAuthError(null);
@@ -166,15 +187,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     username: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
+    const persistMobile = isMobileOrPwaMode();
     try {
       const res = await fetch(getApiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        credentials: 'include',
+        body: JSON.stringify({ username, password, persistSession: persistMobile }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         return { ok: false, error: data.error || 'نام کاربری یا رمز عبور نادرست است.' };
+      }
+      if (persistMobile) {
+        setRememberedMobileUsername(username);
+      } else {
+        clearRememberedMobileUsername();
       }
       setAuthError(null);
       syncMemorySession(data.token, data.user, true);
@@ -188,6 +216,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await fetch(getApiUrl('/api/auth/logout'), {
         method: 'POST',
+        credentials: 'include',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       });
     } catch {
