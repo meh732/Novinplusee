@@ -22676,7 +22676,7 @@ var PERSISTENT_LINUX_LICENSE_FILE = "/var/backups/accounting/license.json";
 var P = BigInt("0xe147e4d0a7c0b9ce2ea9eb836247d8c25814009762e2501e2f27b4566ccb876f");
 var Q = BigInt("0x70a3f26853e05ce71754f5c1b123ec612c0a004bb171280f1793da2b3665c3b7");
 var G = 4n;
-var Y = BigInt("0xd986ffd003a69eaa5846cc0794194a91719095143993c54427be47cdad50826b");
+var Y = BigInt("0x3399973be8c5a9662f7d312bf8d075ff1ab7ab5f88464722986bd618c17df3b1");
 function sha256HexNode(str) {
   return crypto.createHash("sha256").update(str, "utf8").digest("hex");
 }
