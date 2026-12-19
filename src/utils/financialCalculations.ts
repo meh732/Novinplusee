@@ -1302,15 +1302,28 @@ export function calculateWarehouseItemCardex(
     const diff = Number(adj.diffQty) || 0;
     if (diff === 0) return;
     const isIn = diff > 0;
+    const adjWhId = adj.warehouseId || defaultWhId;
+    const adjWhPath =
+      adj.warehousePath ||
+      (adj.warehouseId ? getWarehouseFullPath(adj.warehouseId, warehouses) : '') ||
+      product.warehouseLocation ||
+      defaultWhPath;
+    const qrSuffix =
+      adj.qrCodes && adj.qrCodes.length > 0
+        ? ` · ${adj.qrCodes.slice(0, 3).join('، ')}${adj.qrCodes.length > 3 ? ` (+${adj.qrCodes.length - 3})` : ''}`
+        : '';
     rawRows.push({
       id: `adj-kc-${adj.id || idx}`,
       date: adj.date,
       kind: isIn ? 'adjustment_in' : 'adjustment_out',
       movementLabel: isIn ? 'تعدیل انبارگردانی (مازاد)' : 'تعدیل انبارگردانی (کسری)',
-      documentRef: adj.voucherNumber ? `انبارگردانی #${adj.voucherNumber}` : `ADJ-${idx + 1}`,
-      warehouseId: defaultWhId,
-      warehousePath: product.warehouseLocation || defaultWhPath,
-      packageSummary: product.unit,
+      documentRef: `${adj.voucherNumber ? `انبارگردانی #${adj.voucherNumber}` : `ADJ-${idx + 1}`}${qrSuffix}`,
+      warehouseId: adjWhId,
+      warehousePath: adjWhPath,
+      packageSummary:
+        adj.qrCodes && adj.qrCodes.length > 0
+          ? `${adj.qrCodes.length} لیبل (${product.unit})`
+          : product.unit,
       counterparty: adj.reason || 'شمارش فیزیکی انبار',
       notes: adj.reason,
       inQty: isIn ? Math.abs(diff) : 0,

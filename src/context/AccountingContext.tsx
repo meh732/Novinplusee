@@ -215,10 +215,34 @@ interface AccountingContextType {
   updateProduct: (id: string, prd: Partial<Product>) => void;
   deleteProduct: (id: string) => boolean;
   performStocktaking: (
-    adjustments: { productId: string; countedQty: number; reason?: string }[],
+    adjustments: {
+      productId: string;
+      countedQty: number;
+      reason?: string;
+      warehouseId?: string;
+      warehousePath?: string;
+      qrCodes?: string[];
+    }[],
     date?: string,
     notes?: string
   ) => JournalVoucher | null;
+  performLabelStocktaking: (input: {
+    warehouseId: string; // 'all' or specific warehouseId
+    date?: string;
+    notes?: string;
+    operatorName?: string;
+    missingLabelIdsToWriteOff: string[];
+    misplacedLabelIdsToMove: string[];
+    dispatchedLabelIdsToRestore: string[];
+  }) => {
+    success: boolean;
+    message: string;
+    voucherNumber?: number;
+    transferredCount: number;
+    writtenOffCount: number;
+    restoredCount: number;
+    transferNumbers: number[];
+  };
 
   vouchers: JournalVoucher[];
   addVoucher: (vch: Omit<JournalVoucher, 'id' | 'voucherNumber' | 'createdAt'> & { voucherNumber?: number }) => JournalVoucher;
@@ -1947,7 +1971,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const performStocktaking = (
-    adjustments: { productId: string; countedQty: number; reason?: string }[],
+    adjustments: {
+      productId: string;
+      countedQty: number;
+      reason?: string;
+      warehouseId?: string;
+      warehousePath?: string;
+      qrCodes?: string[];
+    }[],
     date?: string,
     notes?: string
   ): JournalVoucher | null => {
@@ -1971,7 +2002,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         const adj = validAdjustments.find((a) => a.productId === p.id);
         if (!adj) return p;
 
-        const diffQty = adj.countedQty - p.stockQuantity;
+        const diffQty = Number((adj.countedQty - p.stockQuantity).toFixed(3));
         const unitCost = p.buyPrice || 0;
         netValueDiff += diffQty * unitCost;
         changedItemsSummary.push(
@@ -1988,6 +2019,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           reason: adj.reason || notes || 'تعدیل موجودی در انبارگردانی دوره',
           voucherId: settings.autoGenerateVouchers && Math.abs(diffQty * unitCost) > 0 ? voucherId : undefined,
           voucherNumber: settings.autoGenerateVouchers && Math.abs(diffQty * unitCost) > 0 ? nextVoucherNo : undefined,
+          warehouseId: adj.warehouseId,
+          warehousePath: adj.warehousePath,
+          qrCodes: adj.qrCodes,
         };
 
         return {
@@ -5972,6 +6006,326 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return { success: true, transfer: transferDoc };
   };
 
+  const performLabelStocktaking = (input: {
+    warehouseId: string;
+    date?: string;
+    notes?: string;
+    operatorName?: string;
+    missingLabelIdsToWriteOff: string[];
+    misplacedLabelIdsToMove: string[];
+    dispatchedLabelIdsToRestore: string[];
+  }): {
+    success: boolean;
+    message: string;
+    voucherNumber?: number;
+    transferredCount: number;
+    writtenOffCount: number;
+    restoredCount: number;
+    transferNumbers: number[];
+  } => {
+    const opDate = input.date || getCurrentShamsiDate();
+    const targetWhId =
+      input.warehouseId && input.warehouseId !== 'all'
+        ? input.warehouseId
+        : warehouses[0]?.id || 'wh-main';
+    const targetWhPath =
+      input.warehouseId && input.warehouseId !== 'all'
+        ? getWarehouseFullPath(input.warehouseId, warehouses) || 'انبار انتخابی'
+        : 'همه انبارها';
+
+    const writeOffSet = new Set(input.missingLabelIdsToWriteOff);
+    const moveSet = new Set(
+      input.warehouseId && input.warehouseId !== 'all' ? input.misplacedLabelIdsToMove : []
+    );
+    const restoreSet = new Set(input.dispatchedLabelIdsToRestore);
+
+    const labelsToWriteOff = fabricLabels.filter(
+      (l) => writeOffSet.has(l.id) && l.status === 'in_stock'
+    );
+    const labelsToMove = fabricLabels.filter(
+      (l) =>
+        moveSet.has(l.id) &&
+        l.status === 'in_stock' &&
+        l.warehouseId !== targetWhId
+    );
+    const labelsToRestore = fabricLabels.filter(
+      (l) =>
+        restoreSet.has(l.id) &&
+        (l.status === 'dispatched' || l.status === 'adjusted_out')
+    );
+
+    if (
+      labelsToWriteOff.length === 0 &&
+      labelsToMove.length === 0 &&
+      labelsToRestore.length === 0
+    ) {
+      return {
+        success: false,
+        message: 'هیچ مغایرتی برای اعمال انتخاب نشده است (موجودی سیستم و اسکن کاملاً منطبق است).',
+        transferredCount: 0,
+        writtenOffCount: 0,
+        restoredCount: 0,
+        transferNumbers: [],
+      };
+    }
+
+    // 1. Build atomic inter-warehouse transfers for misplaced labels physically found in targetWhId
+    const newTransfers: WarehouseTransfer[] = [];
+    const transferHistoryByLabelId = new Map<
+      string,
+      NonNullable<FabricLabel['transferHistory']>[number]
+    >();
+    const transferNumbers: number[] = [];
+
+    if (labelsToMove.length > 0 && input.warehouseId !== 'all') {
+      const bySourceWh = new Map<string, FabricLabel[]>();
+      labelsToMove.forEach((lbl) => {
+        const arr = bySourceWh.get(lbl.warehouseId) || [];
+        arr.push(lbl);
+        bySourceWh.set(lbl.warehouseId, arr);
+      });
+
+      let nextTransferNum =
+        warehouseTransfers.length > 0
+          ? Math.max(...warehouseTransfers.map((t) => t.transferNumber || 3000))
+          : 3000;
+
+      bySourceWh.forEach((groupLabels, srcWhId) => {
+        nextTransferNum += 1;
+        const trfId = `trf-stk-${Date.now()}-${nextTransferNum}`;
+        const srcPath =
+          groupLabels[0]?.warehousePath ||
+          getWarehouseFullPath(srcWhId, warehouses) ||
+          'انبار مبدا';
+
+        const groupedItems = new Map<string, FabricLabel[]>();
+        groupLabels.forEach((lbl) => {
+          const key = `${lbl.productId}__${lbl.packageType}__${lbl.colorName}`;
+          const arr = groupedItems.get(key) || [];
+          arr.push(lbl);
+          groupedItems.set(key, arr);
+        });
+
+        const trfItems: WarehouseTransferItem[] = [];
+        groupedItems.forEach((grp, idxKey) => {
+          const first = grp[0];
+          const prod = products.find((p) => p.id === first.productId);
+          trfItems.push({
+            id: `trfi-stk-${Date.now()}-${idxKey}`,
+            productId: first.productId,
+            productCode: first.productCode || prod?.code,
+            productTitle: first.productTitle || prod?.title || 'پارچه',
+            unit: prod?.unit || 'کیلوگرم',
+            secondaryUnit: first.packageType === 'compact' ? 'کامپکت' : 'طاقه',
+            packageType: first.packageType,
+            packageCount: grp.length,
+            quantity: Number(
+              grp.reduce((s, l) => s + (Number(l.weightKg) || 0), 0).toFixed(3)
+            ),
+            colorName: first.colorName,
+            labelIds: grp.map((l) => l.id),
+            qrCodes: grp.map((l) => l.qrCode),
+          });
+        });
+
+        const trfNotes = `اصلاح مکان در انبارگردانی با لیبل${input.notes ? ` — ${input.notes}` : ''}`;
+        newTransfers.push({
+          id: trfId,
+          transferNumber: nextTransferNum,
+          date: opDate,
+          fromWarehouseId: srcWhId,
+          fromWarehousePath: srcPath,
+          toWarehouseId: targetWhId,
+          toWarehousePath: targetWhPath,
+          items: trfItems,
+          notes: trfNotes,
+          operatorName: input.operatorName,
+          createdAt: getCurrentShamsiDate(),
+        });
+        transferNumbers.push(nextTransferNum);
+
+        groupLabels.forEach((lbl) => {
+          transferHistoryByLabelId.set(lbl.id, {
+            id: trfId,
+            transferNumber: nextTransferNum,
+            date: opDate,
+            fromWarehouseId: srcWhId,
+            fromWarehousePath: srcPath,
+            toWarehouseId: targetWhId,
+            toWarehousePath: targetWhPath,
+            notes: trfNotes,
+          });
+        });
+      });
+
+      setWarehouseTransfers((prev) => {
+        const next = [...newTransfers, ...prev];
+        persistWarehouseOps(warehouseReceipts, next);
+        return next;
+      });
+    }
+
+    // 2. Atomically update all affected fabricLabels (written-off, moved, restored)
+    const writeOffActualIds = new Set(labelsToWriteOff.map((l) => l.id));
+    const restoreActualIds = new Set(labelsToRestore.map((l) => l.id));
+
+    setFabricLabels((prev) =>
+      prev.map((l) => {
+        if (writeOffActualIds.has(l.id)) {
+          return {
+            ...l,
+            status: 'adjusted_out',
+            notes: [l.notes, `کسری انبارگردانی با لیبل (${opDate})`]
+              .filter(Boolean)
+              .join(' | '),
+          };
+        }
+        if (transferHistoryByLabelId.has(l.id)) {
+          const hist = transferHistoryByLabelId.get(l.id)!;
+          return {
+            ...l,
+            warehouseId: targetWhId,
+            warehousePath: targetWhPath,
+            transferHistory: [...(l.transferHistory || []), hist],
+          };
+        }
+        if (restoreActualIds.has(l.id)) {
+          const finalWhId = input.warehouseId !== 'all' ? targetWhId : l.warehouseId;
+          const finalWhPath =
+            input.warehouseId !== 'all'
+              ? targetWhPath
+              : l.warehousePath || getWarehouseFullPath(l.warehouseId, warehouses);
+          return {
+            ...l,
+            status: 'in_stock',
+            warehouseId: finalWhId,
+            warehousePath: finalWhPath,
+            dispatchOrderId: undefined,
+            dispatchNumber: undefined,
+            dispatchedDate: undefined,
+            dispatchedToContactId: undefined,
+            dispatchedToContactName: undefined,
+            notes: [l.notes, `بازیابی در انبارگردانی با لیبل (${opDate})`]
+              .filter(Boolean)
+              .join(' | '),
+          };
+        }
+        return l;
+      })
+    );
+
+    // 3. Unlock restored QR codes from consumedBarcodes if present
+    if (labelsToRestore.length > 0) {
+      const restoredNormCodes = new Set(
+        labelsToRestore.map((l) => normalizeBarcode(l.qrCode))
+      );
+      setConsumedBarcodes((prev) =>
+        prev.filter((c) => !restoredNormCodes.has(c.normalizedCode))
+      );
+    }
+
+    // 4. Compute exact net kg stocktaking adjustments per product (only write-offs & restores change total stock!)
+    const diffByProduct = new Map<
+      string,
+      { netKg: number; qrCodes: string[]; warehouseId?: string; warehousePath?: string }
+    >();
+
+    labelsToWriteOff.forEach((lbl) => {
+      const prev = diffByProduct.get(lbl.productId) || {
+        netKg: 0,
+        qrCodes: [],
+        warehouseId: input.warehouseId !== 'all' ? targetWhId : lbl.warehouseId,
+        warehousePath:
+          input.warehouseId !== 'all'
+            ? targetWhPath
+            : lbl.warehousePath || getWarehouseFullPath(lbl.warehouseId, warehouses),
+      };
+      prev.netKg = Number((prev.netKg - (Number(lbl.weightKg) || 0)).toFixed(3));
+      prev.qrCodes.push(lbl.qrCode);
+      diffByProduct.set(lbl.productId, prev);
+    });
+
+    labelsToRestore.forEach((lbl) => {
+      const prev = diffByProduct.get(lbl.productId) || {
+        netKg: 0,
+        qrCodes: [],
+        warehouseId: input.warehouseId !== 'all' ? targetWhId : lbl.warehouseId,
+        warehousePath:
+          input.warehouseId !== 'all'
+            ? targetWhPath
+            : lbl.warehousePath || getWarehouseFullPath(lbl.warehouseId, warehouses),
+      };
+      prev.netKg = Number((prev.netKg + (Number(lbl.weightKg) || 0)).toFixed(3));
+      prev.qrCodes.push(lbl.qrCode);
+      diffByProduct.set(lbl.productId, prev);
+    });
+
+    const productAdjustments: {
+      productId: string;
+      countedQty: number;
+      reason?: string;
+      warehouseId?: string;
+      warehousePath?: string;
+      qrCodes?: string[];
+    }[] = [];
+
+    diffByProduct.forEach((info, productId) => {
+      const prod = products.find((p) => p.id === productId);
+      if (!prod || Math.abs(info.netKg) < 0.0005) return;
+      const countedQty = Number(Math.max(0, prod.stockQuantity + info.netKg).toFixed(3));
+      productAdjustments.push({
+        productId,
+        countedQty,
+        reason: `انبارگردانی با لیبل (${targetWhPath})${input.notes ? ` — ${input.notes}` : ''}`,
+        warehouseId: info.warehouseId,
+        warehousePath: info.warehousePath,
+        qrCodes: info.qrCodes,
+      });
+    });
+
+    const voucher =
+      productAdjustments.length > 0
+        ? performStocktaking(
+            productAdjustments,
+            opDate,
+            `انبارگردانی با لیبل QR (${targetWhPath})${input.notes ? ` — ${input.notes}` : ''}`
+          )
+        : null;
+
+    const summaryParts: string[] = [];
+    if (labelsToMove.length > 0) {
+      summaryParts.push(
+        `${labelsToMove.length} لیبل جابجاشده با حواله بین‌انبار (#${transferNumbers.join('، #')}) منتقل شد`
+      );
+    }
+    if (labelsToWriteOff.length > 0) {
+      summaryParts.push(`${labelsToWriteOff.length} لیبل کسری از موجودی کسر شد`);
+    }
+    if (labelsToRestore.length > 0) {
+      summaryParts.push(`${labelsToRestore.length} لیبل بازیابی و به موجودی اضافه شد`);
+    }
+    if (voucher) {
+      summaryParts.push(`سند تعدیل #${voucher.voucherNumber} صادر گردید`);
+    }
+
+    void recordUserAuditEvent({
+      actionType: 'update',
+      module: 'warehouses',
+      entityLabel: `انبارگردانی با لیبل (${targetWhPath})`,
+      details: summaryParts.join(' · '),
+    });
+
+    return {
+      success: true,
+      message: `صورتجلسه انبارگردانی با لیبل ثبت شد: ${summaryParts.join(' · ')}.`,
+      voucherNumber: voucher?.voucherNumber,
+      transferredCount: labelsToMove.length,
+      writtenOffCount: labelsToWriteOff.length,
+      restoredCount: labelsToRestore.length,
+      transferNumbers,
+    };
+  };
+
   const transferFabricLabelsWarehouse = (
     labelIds: string[],
     targetWarehouseId: string,
@@ -6793,6 +7147,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updateProduct,
         deleteProduct,
         performStocktaking,
+        performLabelStocktaking,
         vouchers,
         addVoucher,
         updateVoucher,

@@ -17,6 +17,7 @@ import {
   type ExportColumn,
 } from '../../utils/reportExportUtils';
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
   ArrowLeftRight,
   Package,
@@ -26,8 +27,12 @@ import {
   FileText,
   Search,
   Layers,
-  Filter,
+  SlidersHorizontal,
   RotateCcw,
+  Download,
+  ChevronDown,
+  LayoutList,
+  Table2,
 } from 'lucide-react';
 
 export type StatementSection =
@@ -74,7 +79,7 @@ const getCardexBadgeStyle = (kind: WarehouseCardexMovementKind): string => {
 };
 
 export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
-  defaultSection = 'movements',
+  defaultSection = 'product_cardex',
   initialWarehouseId = null,
   warehouseOnly = false,
 }) => {
@@ -96,6 +101,9 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
   } = useAccounting();
 
   const [section, setSection] = useState<StatementSection>(defaultSection);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>('cards');
 
   // Common date & search filters
   const [fromDate, setFromDate] = useState('');
@@ -873,423 +881,549 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     setContactDocFilter('all');
   };
 
+  const activeFilterCount = [
+    fromDate.trim() ? 1 : 0,
+    toDate.trim() ? 1 : 0,
+    searchQuery.trim() ? 1 : 0,
+    section === 'movements' && movementProductId !== 'all' ? 1 : 0,
+    section === 'movements' && movementDirection !== 'all' ? 1 : 0,
+    section === 'product_cardex' && selectedWarehouseId !== 'all' ? 1 : 0,
+    section === 'contact_statement' && contactDocFilter !== 'all' ? 1 : 0,
+  ].reduce((s, n) => s + n, 0);
+
+  const hasAnyFilter =
+    Boolean(fromDate.trim() || toDate.trim() || searchQuery.trim()) ||
+    selectedWarehouseId !== 'all' ||
+    movementProductId !== 'all' ||
+    movementDirection !== 'all' ||
+    contactDocFilter !== 'all';
+
   return (
-    <div className="space-y-3">
-      {/* Compact Top Control Bar: Sub-Report Switcher + Export Buttons */}
-      <div className="bg-white rounded-xl border border-[#E5E5DF] p-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center p-0.5 bg-[#EFEFEA] rounded-lg gap-0.5 overflow-x-auto max-w-full">
-          <button
-            type="button"
-            onClick={() => setSection('product_cardex')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              section === 'product_cardex'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <Package className={`w-3.5 h-3.5 ${section === 'product_cardex' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>کاردکس کالا (تاریخچه ورود و خروج)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSection('movements')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              section === 'movements'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <ArrowLeftRight className={`w-3.5 h-3.5 ${section === 'movements' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>دفتر کل ورود و خروج انبارها</span>
-          </button>
-
-          {!warehouseOnly && (
-            <>
+    <div className="space-y-2.5">
+      {/* Unified, Compact Cardex-First Header Bar */}
+      <div className="bg-white rounded-xl border border-[#E5E5DF] p-2 sm:p-2.5 space-y-2">
+        {/* Row 1: Clean Scrollable Sub-Tabs + Desktop Export Buttons */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex-1 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="inline-flex items-center p-0.5 bg-[#EFEFEA] rounded-lg gap-0.5 min-w-max">
               <button
                 type="button"
-                onClick={() => setSection('contact_statement')}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-                  section === 'contact_statement'
-                    ? 'bg-white text-[#171717] shadow-2xs'
+                onClick={() => setSection('product_cardex')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  section === 'product_cardex'
+                    ? 'bg-white text-[#0F5C52] shadow-2xs ring-1 ring-black/5'
                     : 'text-[#5C5C57] hover:text-[#171717]'
                 }`}
               >
-                <Users className={`w-3.5 h-3.5 ${section === 'contact_statement' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-                <span>صورتحساب اشخاص و مشتریان</span>
+                <Package className="w-3.5 h-3.5 shrink-0" />
+                <span>کاردکس کالا</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setSection('bank_statement')}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-                  section === 'bank_statement'
-                    ? 'bg-white text-[#171717] shadow-2xs'
+                onClick={() => setSection('movements')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  section === 'movements'
+                    ? 'bg-white text-[#0F5C52] shadow-2xs ring-1 ring-black/5'
                     : 'text-[#5C5C57] hover:text-[#171717]'
                 }`}
               >
-                <Landmark className={`w-3.5 h-3.5 ${section === 'bank_statement' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-                <span>صورتحساب بانک‌ها و صندوق</span>
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">دفتر کل ورود و خروج انبارها</span>
+                <span className="sm:hidden">ورود و خروج</span>
               </button>
-            </>
-          )}
-        </div>
 
-        {/* Direct Export Actions */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleExportCurrentExcel}
-            className="px-3 py-1.5 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>خروجی اکسل (.xlsx)</span>
-          </button>
+              {!warehouseOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSection('contact_statement')}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                      section === 'contact_statement'
+                        ? 'bg-white text-[#0F5C52] shadow-2xs ring-1 ring-black/5'
+                        : 'text-[#5C5C57] hover:text-[#171717]'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">صورتحساب اشخاص</span>
+                    <span className="sm:hidden">اشخاص</span>
+                  </button>
 
-          <button
-            type="button"
-            onClick={handleExportCurrentPdf}
-            className="px-3 py-1.5 bg-white hover:bg-[#F7F7F5] text-[#171717] border border-[#D4D4CC] rounded-lg text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
-          >
-            <FileText className="w-3.5 h-3.5 text-[#0F5C52]" />
-            <span>خروجی PDF رسمی</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportMasterWorkbook}
-            title="دریافت فایل اکسل چندصفحه‌ای شامل تمام گزارش‌های انبار، کالاها، اشخاص و بانک‌ها"
-            className="px-2.5 py-1.5 bg-[#ECF5F3] hover:bg-[#DDF0EC] text-[#0F5C52] border border-[#C6E2DC] rounded-lg text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">اکسل جامع (همه شیت‌ها)</span>
-            <span className="sm:hidden">اکسل جامع</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Contextual Filter Bar */}
-      <div className="bg-white rounded-xl border border-[#E5E5DF] p-2.5 flex flex-wrap items-center gap-2 text-xs">
-        <div className="flex items-center gap-1 text-[#8A8A82] pl-1">
-          <Filter className="w-3.5 h-3.5" />
-          <span className="hidden md:inline font-medium">فیلتر:</span>
-        </div>
-
-        {section === 'movements' && (
-          <>
-            <select
-              value={selectedWarehouseId}
-              onChange={(e) => setSelectedWarehouseId(e.target.value)}
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none min-w-[160px]"
-            >
-              <option value="all">همه انبارها و زیرانبارها</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {getWarehouseFullPath(w.id, warehouses)}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={movementProductId}
-              onChange={(e) => setMovementProductId(e.target.value)}
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none min-w-[150px]"
-            >
-              <option value="all">همه کالاها</option>
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title} ({p.code})
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={movementDirection}
-              onChange={(e) => setMovementDirection(e.target.value as 'all' | 'in' | 'out')}
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none"
-            >
-              <option value="all">ورود و خروج</option>
-              <option value="in">فقط ورود (وارده)</option>
-              <option value="out">فقط خروج (صادره)</option>
-            </select>
-          </>
-        )}
-
-        {section === 'product_cardex' && (
-          <>
-            <select
-              value={activeProduct?.id || ''}
-              onChange={(e) => setSelectedProductId(e.target.value)}
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none min-w-[220px]"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title} ({p.code}) — موجودی: {p.stockQuantity} {p.unit}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={selectedWarehouseId}
-              onChange={(e) => setSelectedWarehouseId(e.target.value)}
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none min-w-[165px]"
-            >
-              <option value="all">همه انبارها و زیرانبارها</option>
-              {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {getWarehouseFullPath(w.id, warehouses)}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
-
-        {section === 'contact_statement' && (
-          <>
-            <select
-              value={activeContact?.id || ''}
-              onChange={(e) => setSelectedContactId(e.target.value)}
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none min-w-[220px]"
-            >
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.code})
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={contactDocFilter}
-              onChange={(e) =>
-                setContactDocFilter(
-                  e.target.value as 'all' | 'invoices' | 'receipts_payments' | 'cheques'
-                )
-              }
-              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none"
-            >
-              <option value="all">همه ردیف‌ها (فاکتور، واریز، برداشت، چک)</option>
-              <option value="invoices">فقط فاکتورها و مرجوعی</option>
-              <option value="receipts_payments">فقط واریز، برداشت، دریافت و پرداخت</option>
-              <option value="cheques">فقط چک‌ها</option>
-            </select>
-          </>
-        )}
-
-        {section === 'bank_statement' && (
-          <select
-            value={selectedBankId}
-            onChange={(e) => setSelectedBankId(e.target.value)}
-            className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none min-w-[220px]"
-          >
-            <option value="all">نمای تجمیعی همه بانک‌ها، صندوق‌ها و کارتخوان‌ها</option>
-            {bankAccounts.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.title} ({b.code})
-              </option>
-            ))}
-          </select>
-        )}
-
-        {/* Date Range */}
-        <input
-          type="text"
-          value={fromDate}
-          onChange={(e) => setFromDate(e.target.value)}
-          placeholder="از تاریخ (1404/01/01)"
-          className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none w-32 text-center"
-        />
-        <input
-          type="text"
-          value={toDate}
-          onChange={(e) => setToDate(e.target.value)}
-          placeholder="تا تاریخ (1404/12/29)"
-          className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none w-32 text-center"
-        />
-
-        {/* Search */}
-        <div className="relative flex-1 min-w-[160px]">
-          <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="جستجو در شرح، کد QR، شماره مدرک، بانک..."
-            className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg pr-8 pl-2.5 py-1.5 text-xs outline-none"
-          />
-        </div>
-
-        {(fromDate || toDate || searchQuery || selectedWarehouseId !== 'all' || movementProductId !== 'all' || movementDirection !== 'all' || contactDocFilter !== 'all') && (
-          <button
-            type="button"
-            onClick={resetFilters}
-            title="پاک کردن فیلترها"
-            className="px-2.5 py-1.5 bg-[#F2F2EE] hover:bg-[#E5E5DF] text-[#5C5C57] rounded-lg text-xs font-medium flex items-center gap-1 transition"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>حذف فیلتر</span>
-          </button>
-        )}
-      </div>
-
-      {/* SECTION 1: WAREHOUSE IN/OUT MOVEMENTS */}
-      {section === 'movements' && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-[#EFEFEA]">
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">تعداد ردیف حرکت انبار</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
-                {warehouseMovements.rows.length} ردیف{' '}
-                <span className="text-[11px] font-normal text-[#8A8A82]">
-                  ({warehouseMovements.inCount} ورود / {warehouseMovements.outCount} خروج)
-                </span>
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">جمع کل وارده (ورود به انبار)</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
-                +{fmtQty(warehouseMovements.totalInQty)}
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">جمع کل صادره (خروج از انبار)</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
-                -{fmtQty(warehouseMovements.totalOutQty)}
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">مانده نهایی خط آخر</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#0F5C52] mt-0.5">
-                {fmtQty(warehouseMovements.netBalance)}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setSection('bank_statement')}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                      section === 'bank_statement'
+                        ? 'bg-white text-[#0F5C52] shadow-2xs ring-1 ring-black/5'
+                        : 'text-[#5C5C57] hover:text-[#171717]'
+                    }`}
+                  >
+                    <Landmark className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">بانک‌ها و صندوق</span>
+                    <span className="sm:hidden">بانک</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
-            <PinchZoomReportWrapper contentMinWidth={820}>
-              <table className="w-full text-right text-xs">
-                <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
-                  <tr>
-                    <th className="py-2 px-2 text-center w-9">#</th>
-                    <th className="py-2 px-2.5 font-mono w-24">تاریخ</th>
-                    <th className="py-2 px-2.5">انبار / زیرانبار</th>
-                    <th className="py-2 px-2.5">کالا</th>
-                    <th className="py-2 px-2 text-center">رنگ / بسته</th>
-                    <th className="py-2 px-2.5 font-mono">کد QR / مرجع</th>
-                    <th className="py-2 px-2.5">شرح عملیات و طرف‌حساب</th>
-                    <th className="py-2 px-2.5 text-left w-24">ورود</th>
-                    <th className="py-2 px-2.5 text-left w-24">خروج</th>
-                    <th className="py-2 px-2.5 text-left w-28 bg-[#F4F4F0]">مانده خط به خط</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EFEFEA]">
-                  {warehouseMovements.rows.length === 0 ? (
-                    <tr>
-                      <td colSpan={10} className="py-10 text-center text-[#8A8A82]">
-                        هیچ تراکنش ورود یا خروج انبار با فیلترهای انتخابی یافت نشد.
-                      </td>
-                    </tr>
-                  ) : (
-                    warehouseMovements.rows.map((r, idx) => (
-                      <tr key={r.id} className="hover:bg-[#FBFBF9] transition">
-                        <td className="py-2 px-2 text-center font-mono text-[#8A8A82]">{idx + 1}</td>
-                        <td className="py-2 px-2.5 font-mono text-[#5C5C57] whitespace-nowrap">{r.date}</td>
-                        <td className="py-2 px-2.5 text-[#3F3F3B] max-w-[170px] truncate" title={r.warehousePath}>
-                          {r.warehousePath}
-                        </td>
-                        <td className="py-2 px-2.5 font-semibold text-[#171717]">
-                          <div>{r.productTitle}</div>
-                          <div className="text-[10px] font-mono text-[#8A8A82]">{r.productCode}</div>
-                        </td>
-                        <td className="py-2 px-2 text-center text-[11px] text-[#5C5C57] whitespace-nowrap">
-                          {r.colorName !== '-' ? `${r.colorName} · ` : ''}
-                          {r.packageLabel}
-                        </td>
-                        <td className="py-2 px-2.5 font-mono text-[11px] text-[#0F5C52] whitespace-nowrap">
-                          {r.qrOrRef}
-                        </td>
-                        <td className="py-2 px-2.5">
-                          <div className="font-medium text-[#171717]">{r.documentType}</div>
-                          <div className="text-[11px] text-[#5C5C57]">
-                            {r.contactName}
-                            {r.notes ? ` — ${r.notes}` : ''}
-                          </div>
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#15803D]">
-                          {r.inQty > 0 ? `+${fmtQty(r.inQty)}` : '-'}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#B91C1C]">
-                          {r.outQty > 0 ? `-${fmtQty(r.outQty)}` : '-'}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-bold text-[#171717] bg-[#FBFBF9]">
-                          {fmtQty(r.runningBalance)}{' '}
-                          <span className="text-[10px] font-sans font-normal text-[#8A8A82]">{r.unit}</span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-                {warehouseMovements.rows.length > 0 && (
-                  <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
-                    <tr>
-                      <td colSpan={7} className="py-2.5 px-3">
-                        جمع کل ورود و خروج در محدوده انتخابی:
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
-                        +{fmtQty(warehouseMovements.totalInQty)}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#B91C1C]">
-                        -{fmtQty(warehouseMovements.totalOutQty)}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#0F5C52]">
-                        {fmtQty(warehouseMovements.netBalance)}
-                      </td>
-                    </tr>
-                  </tfoot>
+          {/* Desktop Inline Export Actions */}
+          <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportCurrentExcel}
+              className="px-2.5 py-1.5 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>اکسل</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCurrentPdf}
+              className="px-2.5 py-1.5 bg-white hover:bg-[#F7F7F5] text-[#171717] border border-[#D4D4CC] rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#0F5C52]" />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportMasterWorkbook}
+              title="خروجی اکسل جامع همه گزارش‌ها"
+              className="px-2.5 py-1.5 bg-[#ECF5F3] hover:bg-[#DDF0EC] text-[#0F5C52] border border-[#C6E2DC] rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>اکسل جامع</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Primary Selector + Collapsible Filter Trigger + Mobile Export Menu + View Switch */}
+        <div className="flex items-center gap-1.5 text-xs">
+          {/* Primary Entity Selector (Takes main width so user picks Product/Warehouse/Contact in 1 tap) */}
+          <div className="flex-1 min-w-0">
+            {section === 'product_cardex' && (
+              <select
+                value={activeProduct?.id || ''}
+                onChange={(e) => setSelectedProductId(e.target.value)}
+                className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-2 text-xs font-bold text-[#171717] outline-none truncate"
+              >
+                {products.length === 0 ? (
+                  <option value="">کالایی تعریف نشده است</option>
+                ) : (
+                  products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} ({p.code}) · مانده: {fmtQty(p.stockQuantity)} {p.unit}
+                    </option>
+                  ))
                 )}
-              </table>
-            </PinchZoomReportWrapper>
+              </select>
+            )}
+
+            {section === 'movements' && (
+              <select
+                value={selectedWarehouseId}
+                onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-2 text-xs font-bold text-[#171717] outline-none truncate"
+              >
+                <option value="all">همه انبارها و زیرانبارها</option>
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {getWarehouseFullPath(w.id, warehouses)}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {section === 'contact_statement' && (
+              <select
+                value={activeContact?.id || ''}
+                onChange={(e) => setSelectedContactId(e.target.value)}
+                className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-2 text-xs font-bold text-[#171717] outline-none truncate"
+              >
+                {contacts.length === 0 ? (
+                  <option value="">طرف‌حسابی ثبت نشده است</option>
+                ) : (
+                  contacts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.code})
+                    </option>
+                  ))
+                )}
+              </select>
+            )}
+
+            {section === 'bank_statement' && (
+              <select
+                value={selectedBankId}
+                onChange={(e) => setSelectedBankId(e.target.value)}
+                className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-2 text-xs font-bold text-[#171717] outline-none truncate"
+              >
+                <option value="all">همه بانک‌ها، صندوق‌ها و کارتخوان‌ها</option>
+                {bankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.title} ({b.code})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* Mobile Card / Table View Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileViewMode((v) => (v === 'cards' ? 'table' : 'cards'))}
+            title={mobileViewMode === 'cards' ? 'تغییر به نمای جدول کامل' : 'تغییر به نمای کارتی خوانا'}
+            className="md:hidden px-2.5 py-2 rounded-lg border border-[#D4D4CC] bg-[#FBFBF9] text-[#5C5C57] hover:text-[#171717] flex items-center gap-1 shrink-0 font-semibold"
+          >
+            {mobileViewMode === 'cards' ? (
+              <Table2 className="w-3.5 h-3.5 text-[#0F5C52]" />
+            ) : (
+              <LayoutList className="w-3.5 h-3.5 text-[#0F5C52]" />
+            )}
+          </button>
+
+          {/* Collapsible Filter Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowFilters((v) => !v);
+              setShowExportMenu(false);
+            }}
+            className={`px-2.5 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition shrink-0 ${
+              showFilters || activeFilterCount > 0
+                ? 'bg-[#ECF5F3] border-[#0F5C52]/40 text-[#0F5C52]'
+                : 'bg-[#FBFBF9] border-[#D4D4CC] text-[#5C5C57] hover:text-[#171717]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">فیلترها</span>
+            {activeFilterCount > 0 && (
+              <span className="w-4 h-4 rounded-full bg-[#0F5C52] text-white text-[10px] font-mono font-bold flex items-center justify-center">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+
+          {/* Compact Export Dropdown on Mobile/Tablet (< lg) */}
+          <div className="relative lg:hidden shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setShowExportMenu((v) => !v);
+                setShowFilters(false);
+              }}
+              className="px-2.5 py-2 rounded-lg bg-[#0F5C52] hover:bg-[#0B463E] text-white text-xs font-semibold flex items-center gap-1 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden xs:inline">خروجی</span>
+              <ChevronDown className="w-3 h-3" />
+            </button>
+            {showExportMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setShowExportMenu(false)}
+                />
+                <div className="absolute left-0 top-full mt-1.5 z-30 w-44 bg-white rounded-xl border border-[#E5E5DF] shadow-xl p-1.5 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportCurrentExcel();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#ECF5F3] text-right text-xs font-semibold text-[#171717] flex items-center gap-2"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-[#0F5C52]" />
+                    <span>خروجی اکسل (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportCurrentPdf();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#F7F7F5] text-right text-xs font-semibold text-[#171717] flex items-center gap-2"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#0F5C52]" />
+                    <span>خروجی PDF رسمی</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleExportMasterWorkbook();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#ECF5F3] text-right text-xs font-semibold text-[#0F5C52] flex items-center gap-2 border-t border-[#EFEFEA] pt-2"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>اکسل جامع همه شیت‌ها</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
-      )}
 
-      {/* SECTION 2: PURE PHYSICAL WAREHOUSE ITEM CARDEX (تاریخچه واقعی ورود و خروج کالا — بدون نمایش فاکتور مالی) */}
+        {/* Collapsible Advanced Filters Drawer (Hidden by default so Cardex is immediately visible!) */}
+        {showFilters && (
+          <div className="pt-2.5 border-t border-[#EFEFEA] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
+            {section === 'product_cardex' && (
+              <div>
+                <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                  فیلتر انبار / زیرانبار
+                </label>
+                <select
+                  value={selectedWarehouseId}
+                  onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                  className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                >
+                  <option value="all">همه انبارها و زیرانبارها</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {getWarehouseFullPath(w.id, warehouses)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {section === 'movements' && (
+              <>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                    کالا
+                  </label>
+                  <select
+                    value={movementProductId}
+                    onChange={(e) => setMovementProductId(e.target.value)}
+                    className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                  >
+                    <option value="all">همه کالاها</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.title} ({p.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                    نوع حرکت
+                  </label>
+                  <select
+                    value={movementDirection}
+                    onChange={(e) => setMovementDirection(e.target.value as 'all' | 'in' | 'out')}
+                    className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                  >
+                    <option value="all">ورود و خروج</option>
+                    <option value="in">فقط ورود (وارده)</option>
+                    <option value="out">فقط خروج (صادره)</option>
+                  </select>
+                </div>
+              </>
+            )}
+
+            {section === 'contact_statement' && (
+              <div>
+                <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                  نوع اسناد
+                </label>
+                <select
+                  value={contactDocFilter}
+                  onChange={(e) =>
+                    setContactDocFilter(
+                      e.target.value as 'all' | 'invoices' | 'receipts_payments' | 'cheques'
+                    )
+                  }
+                  className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                >
+                  <option value="all">همه ردیف‌ها</option>
+                  <option value="invoices">فقط فاکتورها و مرجوعی</option>
+                  <option value="receipts_payments">فقط دریافت و پرداخت</option>
+                  <option value="cheques">فقط چک‌ها</option>
+                </select>
+              </div>
+            )}
+
+            {/* Clean Labeled Date Range (Zero Text Clipping on Mobile) */}
+            <div className="grid grid-cols-2 gap-2 sm:col-span-2 lg:col-span-2">
+              <div>
+                <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                  از تاریخ
+                </label>
+                <ShamsiDateInput
+                  value={fromDate}
+                  onChange={setFromDate}
+                  placeholder="1404/01/01"
+                  className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2 py-1.5 text-xs font-mono outline-none text-center"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                  تا تاریخ
+                </label>
+                <ShamsiDateInput
+                  value={toDate}
+                  onChange={setToDate}
+                  placeholder="1404/12/29"
+                  className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2 py-1.5 text-xs font-mono outline-none text-center"
+                />
+              </div>
+            </div>
+
+            {/* Search + Reset */}
+            <div className="flex items-end gap-1.5 sm:col-span-2 lg:col-span-2">
+              <div className="flex-1">
+                <label className="block text-[10px] font-semibold text-[#5C5C57] mb-1">
+                  جستجو در شرح، QR یا شماره سند
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="کد QR، طرف‌حساب، شماره رسید..."
+                    className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg pr-8 pl-2.5 py-1.5 text-xs outline-none"
+                  />
+                </div>
+              </div>
+              {hasAnyFilter && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  title="پاک کردن فیلترها"
+                  className="px-2.5 py-1.5 bg-[#F2F2EE] hover:bg-[#E5E5DF] text-[#5C5C57] rounded-lg text-xs font-semibold flex items-center gap-1 transition shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>پاک‌سازی</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ===================================================================
+          SECTION 1 (DEFAULT PRIORITY): PURE PHYSICAL WAREHOUSE ITEM CARDEX
+      =================================================================== */}
       {section === 'product_cardex' && activeProduct && productCardex && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-[#EFEFEA]">
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">موجودی اول دوره انبار</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
-                {fmtQty(productCardex.initialStock)} {activeProduct.unit}
+        <div className="space-y-2.5">
+          {/* Ultra-Compact Single-Strip Cardex Summary */}
+          <div className="grid grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-x divide-x-reverse divide-[#EFEFEA] text-center sm:text-right">
+            <div className="px-2 sm:px-3.5 py-2">
+              <div className="text-[10px] sm:text-[11px] text-[#5C5C57] truncate">اول دوره</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
+                {fmtQty(productCardex.initialStock)}
               </div>
             </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">جمع وارده به انبار (رسید / انتقال)</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
-                +{fmtQty(productCardex.totalInQty)} {activeProduct.unit}
+            <div className="px-2 sm:px-3.5 py-2">
+              <div className="text-[10px] sm:text-[11px] text-[#5C5C57] truncate">وارده</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
+                +{fmtQty(productCardex.totalInQty)}
               </div>
             </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">جمع صادره از انبار (حواله / خروج)</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
-                -{fmtQty(productCardex.totalOutQty)} {activeProduct.unit}
+            <div className="px-2 sm:px-3.5 py-2">
+              <div className="text-[10px] sm:text-[11px] text-[#5C5C57] truncate">صادره</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
+                -{fmtQty(productCardex.totalOutQty)}
               </div>
             </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">
-                مانده فیزیکی انبار
-                {productCardex.inStockLabelsCount > 0
-                  ? ` · ${productCardex.inStockLabelsCount} طاقه/کامپکت (${productCardex.inStockLabelsWeight} kg)`
-                  : productCardex.transferQty > 0
-                  ? ` · انتقال بین‌انبار: ${fmtQty(productCardex.transferQty)} ${activeProduct.unit}`
-                  : ''}
+            <div className="px-2 sm:px-3.5 py-2 bg-[#ECF5F3]/50">
+              <div className="text-[10px] sm:text-[11px] text-[#0F5C52] font-semibold truncate">
+                مانده ({activeProduct.unit})
               </div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#0F5C52] mt-0.5">
-                {fmtQty(productCardex.currentBalance)} {activeProduct.unit}
+              <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-[#0F5C52] mt-0.5">
+                {fmtQty(productCardex.currentBalance)}
+                {productCardex.inStockLabelsCount > 0 && (
+                  <span className="hidden sm:inline text-[10px] font-sans font-semibold text-[#5C5C57] mr-1">
+                    ({productCardex.inStockLabelsCount} لیبل)
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
+          {/* Mobile Readable Cardex List (Native Touch Experience) */}
+          {mobileViewMode === 'cards' && (
+            <div className="md:hidden space-y-2">
+              {productCardex.rows.length === 0 ? (
+                <div className="bg-white rounded-xl border border-[#E5E5DF] p-8 text-center text-xs text-[#8A8A82]">
+                  هیچ تاریخچه ورود یا خروجی برای این کالا در انبار انتخابی ثبت نشده است.
+                </div>
+              ) : (
+                productCardex.rows.map((row, idx) => (
+                  <div
+                    key={row.id || idx}
+                    className="bg-white rounded-xl border border-[#E5E5DF] p-3 space-y-2 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[10px] font-mono text-[#8A8A82]">#{idx + 1}</span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-bold truncate ${getCardexBadgeStyle(
+                            row.kind
+                          )}`}
+                        >
+                          {row.movementLabel}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-[#5C5C57] shrink-0">
+                        {row.date}
+                      </span>
+                    </div>
+
+                    <div className="flex items-start justify-between gap-2 text-xs">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-bold text-[#171717] leading-snug">
+                          {row.counterparty}
+                        </div>
+                        <div className="text-[11px] text-[#5C5C57] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-mono font-semibold text-[#0F5C52]" dir="ltr">
+                            {row.documentRef}
+                          </span>
+                          <span>• {row.warehousePath}</span>
+                          {row.packageSummary && <span>• {row.packageSummary}</span>}
+                        </div>
+                        {row.notes && (
+                          <div className="text-[11px] text-[#8A8A82]">{row.notes}</div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[#EFEFEA] text-xs">
+                      <div className="flex items-center gap-2">
+                        {row.inQty > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#ECF5F3] text-[#15803D] font-mono font-bold tabular-nums">
+                            ورود +{fmtQty(row.inQty)}
+                          </span>
+                        )}
+                        {row.outQty > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#FEF2F2] text-[#B91C1C] font-mono font-bold tabular-nums">
+                            خروج -{fmtQty(row.outQty)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-left">
+                        <span className="text-[10px] text-[#8A8A82] ml-1">مانده:</span>
+                        <span className="font-mono font-black text-sm text-[#0F5C52] tabular-nums">
+                          {fmtQty(row.runningBalance)}
+                        </span>{' '}
+                        <span className="text-[10px] text-[#5C5C57]">{activeProduct.unit}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* Desktop Full Table (and Mobile Zoomable Table when toggled) */}
+          <div
+            className={`bg-white rounded-xl border border-[#E5E5DF] overflow-hidden ${
+              mobileViewMode === 'cards' ? 'hidden md:block' : 'block'
+            }`}
+          >
             <PinchZoomReportWrapper contentMinWidth={860}>
               <table className="w-full text-right text-xs">
                 <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
@@ -1385,32 +1519,232 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         </div>
       )}
 
-      {/* SECTION 3: CONTACT / CUSTOMER STATEMENT */}
+      {/* ===================================================================
+          SECTION 2: WAREHOUSE IN/OUT MOVEMENTS LEDGER
+      =================================================================== */}
+      {section === 'movements' && (
+        <div className="space-y-2.5">
+          {/* Ultra-Compact 4-Cell Summary Strip */}
+          <div className="grid grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-x divide-x-reverse divide-[#EFEFEA] text-center sm:text-right">
+            <div className="px-2 sm:px-3.5 py-2">
+              <div className="text-[10px] sm:text-[11px] text-[#5C5C57] truncate">ردیف‌ها</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
+                {warehouseMovements.rows.length}
+                <span className="hidden sm:inline text-[10px] font-normal text-[#8A8A82] mr-1">
+                  ({warehouseMovements.inCount}↑ / {warehouseMovements.outCount}↓)
+                </span>
+              </div>
+            </div>
+            <div className="px-2 sm:px-3.5 py-2">
+              <div className="text-[10px] sm:text-[11px] text-[#5C5C57] truncate">جمع وارده</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
+                +{fmtQty(warehouseMovements.totalInQty)}
+              </div>
+            </div>
+            <div className="px-2 sm:px-3.5 py-2">
+              <div className="text-[10px] sm:text-[11px] text-[#5C5C57] truncate">جمع صادره</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
+                -{fmtQty(warehouseMovements.totalOutQty)}
+              </div>
+            </div>
+            <div className="px-2 sm:px-3.5 py-2 bg-[#ECF5F3]/50">
+              <div className="text-[10px] sm:text-[11px] text-[#0F5C52] font-semibold truncate">مانده</div>
+              <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-[#0F5C52] mt-0.5">
+                {fmtQty(warehouseMovements.netBalance)}
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile Readable Movement Cards */}
+          {mobileViewMode === 'cards' && (
+            <div className="md:hidden space-y-2">
+              {warehouseMovements.rows.length === 0 ? (
+                <div className="bg-white rounded-xl border border-[#E5E5DF] p-8 text-center text-xs text-[#8A8A82]">
+                  هیچ تراکنش ورود یا خروج انبار با فیلترهای انتخابی یافت نشد.
+                </div>
+              ) : (
+                warehouseMovements.rows.map((r, idx) => (
+                  <div
+                    key={r.id}
+                    className="bg-white rounded-xl border border-[#E5E5DF] p-3 space-y-2 shadow-2xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-mono text-[#8A8A82] ml-1.5">#{idx + 1}</span>
+                        <span className="text-xs font-bold text-[#171717]">{r.productTitle}</span>
+                        <span className="text-[10px] font-mono text-[#8A8A82] mr-1">
+                          ({r.productCode})
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-[#5C5C57] shrink-0">{r.date}</span>
+                    </div>
+
+                    <div className="text-[11px] text-[#5C5C57] space-y-0.5">
+                      <div className="font-semibold text-[#3F3F3B]">
+                        {r.documentType} — {r.contactName}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-mono font-semibold text-[#0F5C52]" dir="ltr">
+                          {r.qrOrRef}
+                        </span>
+                        <span>• {r.warehousePath}</span>
+                        <span>
+                          • {r.colorName !== '-' ? `${r.colorName} · ` : ''}
+                          {r.packageLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[#EFEFEA] text-xs">
+                      <div className="flex items-center gap-2">
+                        {r.inQty > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#ECF5F3] text-[#15803D] font-mono font-bold tabular-nums">
+                            +{fmtQty(r.inQty)}
+                          </span>
+                        )}
+                        {r.outQty > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#FEF2F2] text-[#B91C1C] font-mono font-bold tabular-nums">
+                            -{fmtQty(r.outQty)}
+                          </span>
+                        )}
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-[#8A8A82] ml-1">مانده:</span>
+                        <span className="font-mono font-black text-sm text-[#0F5C52] tabular-nums">
+                          {fmtQty(r.runningBalance)}
+                        </span>{' '}
+                        <span className="text-[10px] text-[#5C5C57]">{r.unit}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* Desktop Table */}
+          <div
+            className={`bg-white rounded-xl border border-[#E5E5DF] overflow-hidden ${
+              mobileViewMode === 'cards' ? 'hidden md:block' : 'block'
+            }`}
+          >
+            <PinchZoomReportWrapper contentMinWidth={820}>
+              <table className="w-full text-right text-xs">
+                <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
+                  <tr>
+                    <th className="py-2 px-2 text-center w-9">#</th>
+                    <th className="py-2 px-2.5 font-mono w-24">تاریخ</th>
+                    <th className="py-2 px-2.5">انبار / زیرانبار</th>
+                    <th className="py-2 px-2.5">کالا</th>
+                    <th className="py-2 px-2 text-center">رنگ / بسته</th>
+                    <th className="py-2 px-2.5 font-mono">کد QR / مرجع</th>
+                    <th className="py-2 px-2.5">شرح عملیات و طرف‌حساب</th>
+                    <th className="py-2 px-2.5 text-left w-24">ورود</th>
+                    <th className="py-2 px-2.5 text-left w-24">خروج</th>
+                    <th className="py-2 px-2.5 text-left w-28 bg-[#F4F4F0]">مانده خط به خط</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFEFEA]">
+                  {warehouseMovements.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-10 text-center text-[#8A8A82]">
+                        هیچ تراکنش ورود یا خروج انبار با فیلترهای انتخابی یافت نشد.
+                      </td>
+                    </tr>
+                  ) : (
+                    warehouseMovements.rows.map((r, idx) => (
+                      <tr key={r.id} className="hover:bg-[#FBFBF9] transition">
+                        <td className="py-2 px-2 text-center font-mono text-[#8A8A82]">{idx + 1}</td>
+                        <td className="py-2 px-2.5 font-mono text-[#5C5C57] whitespace-nowrap">{r.date}</td>
+                        <td className="py-2 px-2.5 text-[#3F3F3B] max-w-[170px] truncate" title={r.warehousePath}>
+                          {r.warehousePath}
+                        </td>
+                        <td className="py-2 px-2.5 font-semibold text-[#171717]">
+                          <div>{r.productTitle}</div>
+                          <div className="text-[10px] font-mono text-[#8A8A82]">{r.productCode}</div>
+                        </td>
+                        <td className="py-2 px-2 text-center text-[11px] text-[#5C5C57] whitespace-nowrap">
+                          {r.colorName !== '-' ? `${r.colorName} · ` : ''}
+                          {r.packageLabel}
+                        </td>
+                        <td className="py-2 px-2.5 font-mono text-[11px] text-[#0F5C52] whitespace-nowrap">
+                          {r.qrOrRef}
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <div className="font-medium text-[#171717]">{r.documentType}</div>
+                          <div className="text-[11px] text-[#5C5C57]">
+                            {r.contactName}
+                            {r.notes ? ` — ${r.notes}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#15803D]">
+                          {r.inQty > 0 ? `+${fmtQty(r.inQty)}` : '-'}
+                        </td>
+                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#B91C1C]">
+                          {r.outQty > 0 ? `-${fmtQty(r.outQty)}` : '-'}
+                        </td>
+                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-bold text-[#171717] bg-[#FBFBF9]">
+                          {fmtQty(r.runningBalance)}{' '}
+                          <span className="text-[10px] font-sans font-normal text-[#8A8A82]">{r.unit}</span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+                {warehouseMovements.rows.length > 0 && (
+                  <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
+                    <tr>
+                      <td colSpan={7} className="py-2.5 px-3">
+                        جمع کل ورود و خروج در محدوده انتخابی:
+                      </td>
+                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
+                        +{fmtQty(warehouseMovements.totalInQty)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#B91C1C]">
+                        -{fmtQty(warehouseMovements.totalOutQty)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#0F5C52]">
+                        {fmtQty(warehouseMovements.netBalance)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </PinchZoomReportWrapper>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          SECTION 3: CONTACT / CUSTOMER STATEMENT
+      =================================================================== */}
       {section === 'contact_statement' && activeContact && contactCardex && (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-[#EFEFEA]">
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">مانده اول دوره ({activeContact.name})</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
+            <div className="px-3 py-2">
+              <div className="text-[10px] text-[#5C5C57]">اول دوره</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
                 {formatCurrency(contactCardex.initialBalance, settings.currency)}
               </div>
             </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">جمع بدهکار (فروش / پرداخت به شخص)</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
+            <div className="px-3 py-2">
+              <div className="text-[10px] text-[#5C5C57]">جمع بدهکار</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
                 {formatCurrency(contactCardex.totalDebit, settings.currency)}
               </div>
             </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">جمع بستانکار (واریز / دریافت / خرید)</div>
-              <div className="text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
+            <div className="px-3 py-2">
+              <div className="text-[10px] text-[#5C5C57]">جمع بستانکار</div>
+              <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
                 {formatCurrency(contactCardex.totalCredit, settings.currency)}
               </div>
             </div>
-            <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">مانده قطعی نهایی</div>
+            <div className="px-3 py-2 bg-[#ECF5F3]/50">
+              <div className="text-[10px] text-[#0F5C52] font-semibold">
+                مانده نهایی ({contactCardex.finalBalanceType})
+              </div>
               <div
-                className={`text-sm font-bold font-mono tabular-nums mt-0.5 ${
+                className={`text-xs sm:text-sm font-black font-mono tabular-nums mt-0.5 ${
                   contactCardex.finalBalanceType === 'بدهکار'
                     ? 'text-[#B91C1C]'
                     : contactCardex.finalBalanceType === 'بستانکار'
@@ -1418,13 +1752,62 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                     : 'text-[#0F5C52]'
                 }`}
               >
-                {formatCurrency(contactCardex.finalBalance, settings.currency)}{' '}
-                <span className="text-[11px] font-sans">({contactCardex.finalBalanceType})</span>
+                {formatCurrency(contactCardex.finalBalance, settings.currency)}
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
+          {/* Mobile Readable Statement Cards */}
+          {mobileViewMode === 'cards' && (
+            <div className="md:hidden space-y-2">
+              {contactCardex.filteredRows.length === 0 ? (
+                <div className="bg-white rounded-xl border border-[#E5E5DF] p-8 text-center text-xs text-[#8A8A82]">
+                  ردیف گردش مالی برای این شخص در فیلتر فعلی یافت نشد.
+                </div>
+              ) : (
+                contactCardex.filteredRows.map((row, idx) => (
+                  <div
+                    key={row.id || idx}
+                    className="bg-white rounded-xl border border-[#E5E5DF] p-3 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#171717]">
+                        {row.documentType} <span className="font-mono text-[#0F5C52]">#{row.documentNumber}</span>
+                      </span>
+                      <span className="text-[11px] font-mono text-[#5C5C57]">{row.date}</span>
+                    </div>
+                    <div className="text-[#3F3F3B] leading-snug">{row.description}</div>
+                    {row.accountOrBank && (
+                      <div className="text-[11px] text-[#0F5C52]">{row.accountOrBank}</div>
+                    )}
+                    <div className="flex items-center justify-between pt-1.5 border-t border-[#EFEFEA]">
+                      <div className="flex items-center gap-2 font-mono font-bold">
+                        {row.debit > 0 && (
+                          <span className="text-[#B91C1C]">بد: {row.debit.toLocaleString()}</span>
+                        )}
+                        {row.credit > 0 && (
+                          <span className="text-[#15803D]">بس: {row.credit.toLocaleString()}</span>
+                        )}
+                      </div>
+                      <div className="font-mono font-black text-[#171717]">
+                        {row.balance.toLocaleString()}{' '}
+                        <span className="text-[10px] font-sans font-normal text-[#5C5C57]">
+                          ({row.balanceType})
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* Desktop Table */}
+          <div
+            className={`bg-white rounded-xl border border-[#E5E5DF] overflow-hidden ${
+              mobileViewMode === 'cards' ? 'hidden md:block' : 'block'
+            }`}
+          >
             <PinchZoomReportWrapper contentMinWidth={820}>
               <table className="w-full text-right text-xs">
                 <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
@@ -1513,39 +1896,82 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         </div>
       )}
 
-      {/* SECTION 4: BANK / CASH / POS STATEMENTS */}
+      {/* ===================================================================
+          SECTION 4: BANK / CASH / POS STATEMENTS
+      =================================================================== */}
       {section === 'bank_statement' && (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {activeBank && bankCardex ? (
             <>
               <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-[#EFEFEA]">
-                <div className="px-3.5 py-2.5">
-                  <div className="text-[11px] text-[#5C5C57]">موجودی اول دوره ({activeBank.title})</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
+                <div className="px-3 py-2">
+                  <div className="text-[10px] text-[#5C5C57]">اول دوره</div>
+                  <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
                     {formatCurrency(bankCardex.initialBalance, settings.currency)}
                   </div>
                 </div>
-                <div className="px-3.5 py-2.5">
-                  <div className="text-[11px] text-[#5C5C57]">واریزی‌های طی دوره</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
+                <div className="px-3 py-2">
+                  <div className="text-[10px] text-[#5C5C57]">واریزی طی دوره</div>
+                  <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
                     +{formatCurrency(bankCardex.periodInflow, settings.currency)}
                   </div>
                 </div>
-                <div className="px-3.5 py-2.5">
-                  <div className="text-[11px] text-[#5C5C57]">برداشت‌های طی دوره</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
+                <div className="px-3 py-2">
+                  <div className="text-[10px] text-[#5C5C57]">برداشت طی دوره</div>
+                  <div className="text-xs sm:text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
                     -{formatCurrency(bankCardex.totalOutflow, settings.currency)}
                   </div>
                 </div>
-                <div className="px-3.5 py-2.5">
-                  <div className="text-[11px] text-[#5C5C57]">موجودی لحظه‌ای قطعی</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-[#0F5C52] mt-0.5">
+                <div className="px-3 py-2 bg-[#ECF5F3]/50">
+                  <div className="text-[10px] text-[#0F5C52] font-semibold">موجودی فعلی</div>
+                  <div className="text-xs sm:text-sm font-black font-mono tabular-nums text-[#0F5C52] mt-0.5">
                     {formatCurrency(bankCardex.currentBalance, settings.currency)}
                   </div>
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
+              {/* Mobile Bank Statement Cards */}
+              {mobileViewMode === 'cards' && (
+                <div className="md:hidden space-y-2">
+                  {bankCardex.filteredRows.length === 0 ? (
+                    <div className="bg-white rounded-xl border border-[#E5E5DF] p-8 text-center text-xs text-[#8A8A82]">
+                      گردشی برای این حساب بانکی در فیلتر فعلی یافت نشد.
+                    </div>
+                  ) : (
+                    bankCardex.filteredRows.map((row, idx) => (
+                      <div
+                        key={row.id || idx}
+                        className="bg-white rounded-xl border border-[#E5E5DF] p-3 space-y-1.5 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#171717]">{row.documentType}</span>
+                          <span className="text-[11px] font-mono text-[#5C5C57]">{row.date}</span>
+                        </div>
+                        <div className="text-[#3F3F3B]">{row.description}</div>
+                        <div className="flex items-center justify-between pt-1.5 border-t border-[#EFEFEA]">
+                          <div className="font-mono font-bold">
+                            {row.inflow > 0 && (
+                              <span className="text-[#15803D]">+{row.inflow.toLocaleString()}</span>
+                            )}
+                            {row.outflow > 0 && (
+                              <span className="text-[#B91C1C]">-{row.outflow.toLocaleString()}</span>
+                            )}
+                          </div>
+                          <div className="font-mono font-black text-[#0F5C52]">
+                            مانده: {row.balance.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              <div
+                className={`bg-white rounded-xl border border-[#E5E5DF] overflow-hidden ${
+                  mobileViewMode === 'cards' ? 'hidden md:block' : 'block'
+                }`}
+              >
                 <PinchZoomReportWrapper contentMinWidth={800}>
                   <table className="w-full text-right text-xs">
                     <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
@@ -1618,79 +2044,109 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
               </div>
             </>
           ) : (
-            /* All Banks Summary Table */
-            <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
-              <PinchZoomReportWrapper contentMinWidth={800}>
-                <table className="w-full text-right text-xs">
-                  <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
-                    <tr>
-                      <th className="py-2 px-2 text-center w-9">#</th>
-                      <th className="py-2 px-2.5 font-mono w-20">کد</th>
-                      <th className="py-2 px-2.5">عنوان بانک / صندوق / کارتخوان</th>
-                      <th className="py-2 px-2.5 text-center w-24">نوع</th>
-                      <th className="py-2 px-2.5 text-left">موجودی اول دوره</th>
-                      <th className="py-2 px-2.5 text-left">واریزی طی دوره</th>
-                      <th className="py-2 px-2.5 text-left">برداشت طی دوره</th>
-                      <th className="py-2 px-2.5 text-left bg-[#F4F4F0]">موجودی فعلی ({settings.currency})</th>
-                      <th className="py-2 px-2.5 text-center w-24">ریز گردش</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EFEFEA]">
-                    {allBanksSummary.map((b, idx) => (
-                      <tr key={b.bank.id} className="hover:bg-[#FBFBF9] transition">
-                        <td className="py-2 px-2 text-center font-mono text-[#8A8A82]">{idx + 1}</td>
-                        <td className="py-2 px-2.5 font-mono text-[#5C5C57]">{b.bank.code}</td>
-                        <td className="py-2 px-2.5 font-semibold text-[#171717]">{b.bank.title}</td>
-                        <td className="py-2 px-2.5 text-center text-[11px] text-[#5C5C57]">
-                          {b.bank.type === 'bank' ? 'بانک' : b.bank.type === 'cash' ? 'صندوق' : 'کارتخوان'}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums text-[#5C5C57]">
-                          {b.initialBalance.toLocaleString()}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#15803D]">
-                          +{b.periodInflow.toLocaleString()}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#B91C1C]">
-                          -{b.totalOutflow.toLocaleString()}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-bold text-[#0F5C52] bg-[#FBFBF9]">
+            /* All Banks Summary */
+            <>
+              {mobileViewMode === 'cards' && (
+                <div className="md:hidden space-y-2">
+                  {allBanksSummary.map((b) => (
+                    <div
+                      key={b.bank.id}
+                      onClick={() => setSelectedBankId(b.bank.id)}
+                      className="bg-white rounded-xl border border-[#E5E5DF] p-3 space-y-1.5 text-xs cursor-pointer active:bg-[#FBFBF9]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#171717]">{b.bank.title}</span>
+                        <span className="font-mono font-black text-[#0F5C52]">
                           {b.currentBalance.toLocaleString()}
-                        </td>
-                        <td className="py-2 px-2.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedBankId(b.bank.id)}
-                            className="px-2.5 py-1 bg-[#ECF5F3] hover:bg-[#DDF0EC] text-[#0F5C52] rounded-lg text-[11px] font-semibold transition"
-                          >
-                            مشاهده خط‌به‌خط
-                          </button>
-                        </td>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[#5C5C57]">
+                        <span className="text-[#15803D] font-mono">+{b.periodInflow.toLocaleString()}</span>
+                        <span className="text-[#B91C1C] font-mono">-{b.totalOutflow.toLocaleString()}</span>
+                        <span className="text-[#0F5C52] font-semibold">مشاهده گردش ←</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div
+                className={`bg-white rounded-xl border border-[#E5E5DF] overflow-hidden ${
+                  mobileViewMode === 'cards' ? 'hidden md:block' : 'block'
+                }`}
+              >
+                <PinchZoomReportWrapper contentMinWidth={800}>
+                  <table className="w-full text-right text-xs">
+                    <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
+                      <tr>
+                        <th className="py-2 px-2 text-center w-9">#</th>
+                        <th className="py-2 px-2.5 font-mono w-20">کد</th>
+                        <th className="py-2 px-2.5">عنوان بانک / صندوق / کارتخوان</th>
+                        <th className="py-2 px-2.5 text-center w-24">نوع</th>
+                        <th className="py-2 px-2.5 text-left">موجودی اول دوره</th>
+                        <th className="py-2 px-2.5 text-left">واریزی طی دوره</th>
+                        <th className="py-2 px-2.5 text-left">برداشت طی دوره</th>
+                        <th className="py-2 px-2.5 text-left bg-[#F4F4F0]">موجودی فعلی ({settings.currency})</th>
+                        <th className="py-2 px-2.5 text-center w-24">ریز گردش</th>
                       </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
-                    <tr>
-                      <td colSpan={4} className="py-2.5 px-3">
-                        مجموع کل نقدینگی و گردش بانک‌ها و صندوق‌ها:
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums">
-                        {allBanksSummary.reduce((s, b) => s + b.initialBalance, 0).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
-                        +{allBanksSummary.reduce((s, b) => s + b.periodInflow, 0).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#B91C1C]">
-                        -{allBanksSummary.reduce((s, b) => s + b.totalOutflow, 0).toLocaleString()}
-                      </td>
-                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#0F5C52]">
-                        {allBanksSummary.reduce((s, b) => s + b.currentBalance, 0).toLocaleString()}
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
-                </table>
-              </PinchZoomReportWrapper>
-            </div>
+                    </thead>
+                    <tbody className="divide-y divide-[#EFEFEA]">
+                      {allBanksSummary.map((b, idx) => (
+                        <tr key={b.bank.id} className="hover:bg-[#FBFBF9] transition">
+                          <td className="py-2 px-2 text-center font-mono text-[#8A8A82]">{idx + 1}</td>
+                          <td className="py-2 px-2.5 font-mono text-[#5C5C57]">{b.bank.code}</td>
+                          <td className="py-2 px-2.5 font-semibold text-[#171717]">{b.bank.title}</td>
+                          <td className="py-2 px-2.5 text-center text-[11px] text-[#5C5C57]">
+                            {b.bank.type === 'bank' ? 'بانک' : b.bank.type === 'cash' ? 'صندوق' : 'کارتخوان'}
+                          </td>
+                          <td className="py-2 px-2.5 text-left font-mono tabular-nums text-[#5C5C57]">
+                            {b.initialBalance.toLocaleString()}
+                          </td>
+                          <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#15803D]">
+                            +{b.periodInflow.toLocaleString()}
+                          </td>
+                          <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#B91C1C]">
+                            -{b.totalOutflow.toLocaleString()}
+                          </td>
+                          <td className="py-2 px-2.5 text-left font-mono tabular-nums font-bold text-[#0F5C52] bg-[#FBFBF9]">
+                            {b.currentBalance.toLocaleString()}
+                          </td>
+                          <td className="py-2 px-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedBankId(b.bank.id)}
+                              className="px-2.5 py-1 bg-[#ECF5F3] hover:bg-[#DDF0EC] text-[#0F5C52] rounded-lg text-[11px] font-semibold transition"
+                            >
+                              مشاهده خط‌به‌خط
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
+                      <tr>
+                        <td colSpan={4} className="py-2.5 px-3">
+                          مجموع کل نقدینگی و گردش بانک‌ها و صندوق‌ها:
+                        </td>
+                        <td className="py-2.5 px-2.5 text-left font-mono tabular-nums">
+                          {allBanksSummary.reduce((s, b) => s + b.initialBalance, 0).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
+                          +{allBanksSummary.reduce((s, b) => s + b.periodInflow, 0).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#B91C1C]">
+                          -{allBanksSummary.reduce((s, b) => s + b.totalOutflow, 0).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#0F5C52]">
+                          {allBanksSummary.reduce((s, b) => s + b.currentBalance, 0).toLocaleString()}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </PinchZoomReportWrapper>
+              </div>
+            </>
           )}
         </div>
       )}

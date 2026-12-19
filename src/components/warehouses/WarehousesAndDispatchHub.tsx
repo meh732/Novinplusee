@@ -6,10 +6,12 @@ import { DispatchOrdersView } from './DispatchOrdersView';
 import { WarehouseReportsTab } from './WarehouseReportsTab';
 import { WarehouseReceiptsView } from './WarehouseReceiptsView';
 import { WarehouseTransfersView } from './WarehouseTransfersView';
+import { WarehouseStocktakingView } from './WarehouseStocktakingView';
 import {
   FolderTree,
   Tag,
   ClipboardList,
+  ClipboardCheck,
   FileSpreadsheet,
   Scale,
   ArrowLeftRight,
@@ -19,7 +21,7 @@ export const WarehousesAndDispatchHub: React.FC = () => {
   const { warehouses, fabricLabels, dispatchOrders, warehouseReceipts, warehouseTransfers } =
     useAccounting();
   const [activeTab, setActiveTab] = useState<
-    'receipts' | 'transfers' | 'dispatch' | 'labels' | 'warehouses' | 'reports'
+    'receipts' | 'transfers' | 'dispatch' | 'stocktaking' | 'labels' | 'warehouses' | 'reports'
   >('receipts');
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string | null>(null);
 
@@ -29,114 +31,119 @@ export const WarehousesAndDispatchHub: React.FC = () => {
   ).length;
   const inStockLabelsCount = fabricLabels.filter((l) => l.status === 'in_stock').length;
 
+  const tabs: {
+    id: typeof activeTab;
+    label: string;
+    shortLabel: string;
+    icon: React.FC<{ className?: string }>;
+    badge?: number;
+    badgeTone?: 'amber' | 'neutral';
+  }[] = [
+    {
+      id: 'receipts',
+      label: 'رسید انبار و باسکول',
+      shortLabel: 'رسید باسکول',
+      icon: Scale,
+      badge: openReceiptsCount > 0 ? openReceiptsCount : undefined,
+      badgeTone: 'amber',
+    },
+    {
+      id: 'transfers',
+      label: 'حواله بین انبارها',
+      shortLabel: 'حواله بین‌انبار',
+      icon: ArrowLeftRight,
+      badge: warehouseTransfers.length > 0 ? warehouseTransfers.length : undefined,
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'dispatch',
+      label: 'بیجک و حواله خروج',
+      shortLabel: 'بیجک خروج',
+      icon: ClipboardList,
+      badge: openDispatchCount > 0 ? openDispatchCount : undefined,
+      badgeTone: 'amber',
+    },
+    {
+      id: 'stocktaking',
+      label: 'انبارگردانی با لیبل',
+      shortLabel: 'انبارگردانی QR',
+      icon: ClipboardCheck,
+    },
+    {
+      id: 'reports',
+      label: 'کاردکس انبار',
+      shortLabel: 'کاردکس',
+      icon: FileSpreadsheet,
+    },
+    {
+      id: 'labels',
+      label: 'لیبل‌ها',
+      shortLabel: 'لیبل‌ها',
+      icon: Tag,
+      badge: inStockLabelsCount,
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'warehouses',
+      label: 'ساختار انبارها',
+      shortLabel: 'انبارها',
+      icon: FolderTree,
+      badge: warehouses.length,
+      badgeTone: 'neutral',
+    },
+  ];
+
   return (
     <div className="space-y-3">
-      {/* Compact Header + Segmented Tabs */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+      {/* Compact Header + Clean Scrollable Segmented Tabs */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2">
         <div className="flex items-baseline gap-2.5 flex-wrap">
-          <h1 className="text-base sm:text-lg font-bold text-[#171717] tracking-tight">
-            انبارداری، رسید باسکول و حواله‌ها
+          <h1 className="text-sm sm:text-lg font-bold text-[#171717] tracking-tight">
+            انبارداری، حواله‌ها و کاردکس
           </h1>
           <span className="text-[11px] text-[#8A8A82] hidden 2xl:inline">
-            رسید انبار و باسکول · حواله بین انبار · بیجک خروج · لیبل QR · کاردکس ورود و خروج
+            رسید باسکول · حواله بین انبار با QR · انبارگردانی با لیبل · کاردکس ورود و خروج
           </span>
         </div>
 
-        <div className="inline-flex items-center p-0.5 bg-[#EFEFEA] rounded-lg gap-0.5 overflow-x-auto max-w-full">
-          <button
-            type="button"
-            onClick={() => setActiveTab('receipts')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              activeTab === 'receipts'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <Scale className={`w-3.5 h-3.5 ${activeTab === 'receipts' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>رسید انبار و باسکول</span>
-            {openReceiptsCount > 0 && (
-              <span className="font-mono text-[11px] font-bold text-[#B45309] tabular-nums">
-                {openReceiptsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('transfers')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              activeTab === 'transfers'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <ArrowLeftRight className={`w-3.5 h-3.5 ${activeTab === 'transfers' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>حواله بین انبارها</span>
-            {warehouseTransfers.length > 0 && (
-              <span className="font-mono text-[11px] text-[#8A8A82] tabular-nums">
-                {warehouseTransfers.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('dispatch')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              activeTab === 'dispatch'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <ClipboardList className={`w-3.5 h-3.5 ${activeTab === 'dispatch' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>بیجک و حواله خروج</span>
-            {openDispatchCount > 0 && (
-              <span className="font-mono text-[11px] font-bold text-[#B45309] tabular-nums">
-                {openDispatchCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('labels')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              activeTab === 'labels'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <Tag className={`w-3.5 h-3.5 ${activeTab === 'labels' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>لیبل‌ها</span>
-            <span className="font-mono text-[11px] text-[#8A8A82] tabular-nums">{inStockLabelsCount}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('warehouses')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              activeTab === 'warehouses'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <FolderTree className={`w-3.5 h-3.5 ${activeTab === 'warehouses' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>ساختار انبارها</span>
-            <span className="font-mono text-[11px] text-[#8A8A82] tabular-nums">{warehouses.length}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('reports')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              activeTab === 'reports'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <FileSpreadsheet className={`w-3.5 h-3.5 ${activeTab === 'reports' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>کاردکس انبار</span>
-          </button>
+        <div className="w-full xl:w-auto overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-1 px-1">
+          <div className="inline-flex items-center p-1 bg-[#EFEFEA] rounded-xl gap-1 min-w-max">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
+                    isActive
+                      ? 'bg-white text-[#171717] shadow-2xs ring-1 ring-black/5'
+                      : 'text-[#5C5C57] hover:text-[#171717]'
+                  }`}
+                >
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isActive ? 'text-[#0F5C52]' : 'text-[#8A8A82]'
+                    }`}
+                  />
+                  <span className="hidden sm:inline">{tab.label}</span>
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  {typeof tab.badge === 'number' && (
+                    <span
+                      className={`font-mono text-[10px] font-bold tabular-nums px-1 rounded ${
+                        tab.badgeTone === 'amber'
+                          ? 'bg-amber-100 text-[#B45309]'
+                          : 'text-[#8A8A82]'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -146,6 +153,9 @@ export const WarehousesAndDispatchHub: React.FC = () => {
       )}
       {activeTab === 'transfers' && <WarehouseTransfersView />}
       {activeTab === 'dispatch' && <DispatchOrdersView />}
+      {activeTab === 'stocktaking' && (
+        <WarehouseStocktakingView selectedWarehouseId={selectedWarehouseId} />
+      )}
       {activeTab === 'labels' && (
         <FabricLabelsManager selectedWarehouseId={selectedWarehouseId} />
       )}
@@ -168,3 +178,4 @@ export const WarehousesAndDispatchHub: React.FC = () => {
     </div>
   );
 };
+

@@ -147,13 +147,13 @@ export const WarehouseTreeManager: React.FC<WarehouseTreeManagerProps> = ({
   };
 
   const totalRollsAll = useMemo(
-    () => fabricLabels.filter((l) => l.status !== 'dispatched').length,
+    () => fabricLabels.filter((l) => l.status === 'in_stock' || l.status === 'reserved').length,
     [fabricLabels]
   );
   const totalKgAll = useMemo(
     () =>
       fabricLabels
-        .filter((l) => l.status !== 'dispatched')
+        .filter((l) => l.status === 'in_stock' || l.status === 'reserved')
         .reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
     [fabricLabels]
   );

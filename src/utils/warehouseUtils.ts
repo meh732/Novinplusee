@@ -61,7 +61,9 @@ export function buildWarehouseTree(
   warehouses: Warehouse[],
   fabricLabels: FabricLabel[]
 ): WarehouseTreeNode[] {
-  const inStockLabels = fabricLabels.filter((l) => l.status !== 'dispatched');
+  const inStockLabels = fabricLabels.filter(
+    (l) => l.status === 'in_stock' || l.status === 'reserved'
+  );
   const labelMap = new Map<string, { count: number; weight: number }>();
 
   for (const lbl of inStockLabels) {

@@ -21,6 +21,7 @@ import {
 } from '../../utils/productUnits';
 import { calculateProductCardex } from '../../utils/financialCalculations';
 import { ProductCardexModal } from './ProductCardexModal';
+import { WarehouseStocktakingView } from '../warehouses/WarehouseStocktakingView';
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
@@ -36,6 +37,7 @@ import {
   Tag,
   ClipboardCheck,
   CheckCircle2,
+  QrCode,
 } from 'lucide-react';
 
 export const ProductsInventoryView: React.FC = () => {
@@ -66,6 +68,7 @@ export const ProductsInventoryView: React.FC = () => {
 
   // Stocktaking (انبارگردانی) Modal State
   const [isStocktakingModalOpen, setIsStocktakingModalOpen] = useState(false);
+  const [stocktakingMode, setStocktakingMode] = useState<'labels' | 'manual'>('labels');
   const [stocktakingDate, setStocktakingDate] = useState<string>(getCurrentShamsiDate());
   const [stocktakingNotes, setStocktakingNotes] = useState<string>('صورتجلسه شمارش فیزیکی و انبارگردانی دوره');
   const [countedQuantities, setCountedQuantities] = useState<Record<string, number>>({});
@@ -890,6 +893,45 @@ export const ProductsInventoryView: React.FC = () => {
               </button>
             </div>
 
+            <div className="px-4 sm:px-5 pt-3 border-b border-[#EFEFEA] bg-[#FBFBF9] flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex p-1 bg-[#EFEFEA] rounded-xl gap-1">
+                <button
+                  type="button"
+                  onClick={() => setStocktakingMode('labels')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                    stocktakingMode === 'labels'
+                      ? 'bg-white text-[#0F5C52] shadow-2xs'
+                      : 'text-[#5C5C57] hover:text-[#171717]'
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>انبارگردانی با اسکن لیبل QR</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStocktakingMode('manual')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                    stocktakingMode === 'manual'
+                      ? 'bg-white text-[#0F5C52] shadow-2xs'
+                      : 'text-[#5C5C57] hover:text-[#171717]'
+                  }`}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  <span>شمارش دستی مقداری (نخ / عمومی)</span>
+                </button>
+              </div>
+              <div className="pb-2 text-[11px] text-[#5C5C57]">
+                {stocktakingMode === 'labels'
+                  ? 'اسکن طاقه و کامپکت با دوربین گوشی یا بارکدخوان'
+                  : 'ثبت مستقیم موجودی شمارش‌شده کالاهای بدون لیبل'}
+              </div>
+            </div>
+
+            {stocktakingMode === 'labels' ? (
+              <div className="p-4 sm:p-5 overflow-y-auto">
+                <WarehouseStocktakingView compact />
+              </div>
+            ) : (
             <form onSubmit={handleConfirmStocktaking} className="p-5 overflow-y-auto space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <div>
@@ -929,7 +971,7 @@ export const ProductsInventoryView: React.FC = () => {
                   <tbody className="divide-y divide-slate-100">
                     {products.map((p) => {
                       const counted = countedQuantities[p.id] ?? p.stockQuantity;
-                      const diff = counted - p.stockQuantity;
+                      const diff = Number((counted - p.stockQuantity).toFixed(3));
                       const diffVal = diff * (p.buyPrice || 0);
 
                       return (
@@ -941,15 +983,16 @@ export const ProductsInventoryView: React.FC = () => {
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <input
-                              type="text"
-                              inputMode="numeric"
+                              type="number"
+                              step="0.01"
+                              min="0"
                               dir="ltr"
-                              value={formatNumberWithCommas(counted)}
+                              value={counted}
                               onFocus={(e) => e.target.select()}
                               onChange={(e) =>
                                 setCountedQuantities((prev) => ({
                                   ...prev,
-                                  [p.id]: Math.max(0, parseNumberFromInput(e.target.value)),
+                                  [p.id]: Math.max(0, parseFloat(e.target.value) || 0),
                                 }))
                               }
                               className="w-24 bg-white border border-slate-300 focus:border-indigo-600 rounded-lg p-1.5 font-mono font-bold text-center"
@@ -1024,6 +1067,7 @@ export const ProductsInventoryView: React.FC = () => {
                 </div>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

@@ -11,6 +11,7 @@ import { getProductDisplayUnit, isYarnProduct } from '../../utils/productUnits';
 import { getCurrentShamsiDate } from '../../utils/dateUtils';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
+import { InlineQrScannerBox, type QrScanFeedback } from './InlineQrScannerBox';
 import {
   ArrowLeftRight,
   CheckCircle2,
@@ -89,23 +90,87 @@ export const WarehouseTransfersView: React.FC = () => {
     });
   }, [fabricLabels, fromWarehouseId, warehouses, labelProductFilter, labelSearch]);
 
-  const selectedLabelsSummary = useMemo(() => {
-    const idSet = new Set(selectedLabelIds);
-    const chosen = fabricLabels.filter((l) => idSet.has(l.id));
-    return {
-      count: chosen.length,
-      weightKg: chosen.reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
-    };
+  const selectedLabelsList = useMemo(() => {
+    const byId = new Map(fabricLabels.map((l) => [l.id, l]));
+    return selectedLabelIds
+      .map((id) => byId.get(id))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l));
   }, [fabricLabels, selectedLabelIds]);
+
+  const selectedLabelsSummary = useMemo(() => {
+    return {
+      count: selectedLabelsList.length,
+      weightKg: selectedLabelsList.reduce((s, l) => s + (Number(l.weightKg) || 0), 0),
+    };
+  }, [selectedLabelsList]);
 
   const toggleLabel = (id: string) => {
     setSelectedLabelIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]
     );
   };
 
-  const handleSubmitTransfer = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleScanTransferLabel = (rawCode: string): QrScanFeedback => {
+    const clean = rawCode.trim();
+    const lbl = fabricLabels.find(
+      (l) => l.qrCode.trim().toLowerCase() === clean.toLowerCase()
+    );
+    if (!lbl) {
+      return {
+        type: 'error',
+        text: `بارکد «${clean}» در سیستم لیبل‌های انبار یافت نشد.`,
+      };
+    }
+    if (lbl.status !== 'in_stock') {
+      const statusFa =
+        lbl.status === 'dispatched'
+          ? 'خارج‌شده از انبار'
+          : lbl.status === 'adjusted_out'
+          ? 'کسری انبارگردانی'
+          : 'رزروشده';
+      return {
+        type: 'error',
+        text: `لیبل ${lbl.qrCode} در وضعیت «${statusFa}» است و قابل انتقال بین انبار نیست.`,
+      };
+    }
+    if (selectedLabelIds.includes(lbl.id)) {
+      return {
+        type: 'warning',
+        text: `لیبل ${lbl.qrCode} (${lbl.productTitle} — ${Number(lbl.weightKg).toFixed(2)} kg) قبلاً به لیست این حواله اضافه شده است.`,
+      };
+    }
+
+    if (!fromWarehouseId) {
+      setFromWarehouseId(lbl.warehouseId);
+      setSelectedLabelIds((prev) => [lbl.id, ...prev]);
+      return {
+        type: 'success',
+        text: `انبار مبدا روی «${lbl.warehousePath || 'انبار لیبل'}» تنظیم و لیبل ${lbl.qrCode} (${lbl.productTitle} — ${Number(lbl.weightKg).toFixed(2)} kg) اضافه شد.`,
+      };
+    }
+
+    const allowedSourceIds = new Set(getDescendantWarehouseIds(fromWarehouseId, warehouses));
+    if (!allowedSourceIds.has(lbl.warehouseId)) {
+      return {
+        type: 'warning',
+        text: `لیبل ${lbl.qrCode} در «${lbl.warehousePath || 'انبار دیگر'}» قرار دارد و متعلق به انبار مبدا انتخابی نیست.`,
+        actionLabel: 'تغییر انبار مبدا به انبار این لیبل',
+        onAction: () => {
+          setFromWarehouseId(lbl.warehouseId);
+          setSelectedLabelIds([lbl.id]);
+        },
+      };
+    }
+
+    setSelectedLabelIds((prev) => [lbl.id, ...prev]);
+    return {
+      type: 'success',
+      text: `لیبل ${lbl.qrCode} · ${lbl.productTitle} (${lbl.colorName}) — ${Number(lbl.weightKg).toFixed(2)} kg به حواله اضافه شد.`,
+    };
+  };
+
+  const handleSubmitTransfer = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (warehouses.length < 2) {
       showNotice(
         'error',
@@ -195,11 +260,8 @@ export const WarehouseTransfersView: React.FC = () => {
         </div>
       )}
 
-      {/* Transfer Form Card */}
-      <form
-        onSubmit={handleSubmitTransfer}
-        className="bg-white rounded-xl border border-[#E5E5DF] p-4 space-y-4 text-xs"
-      >
+      {/* Transfer Builder Card */}
+      <div className="bg-white rounded-xl border border-[#E5E5DF] p-4 space-y-4 text-xs">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="ledger-label">انبار مبدا (خروج از) *</label>
@@ -299,7 +361,8 @@ export const WarehouseTransfersView: React.FC = () => {
           </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={() => handleSubmitTransfer()}
             disabled={warehouses.length < 2}
             className="px-4 py-2 bg-[#0F5C52] hover:bg-[#0B463E] disabled:opacity-50 text-white rounded-xl font-bold flex items-center gap-1.5 transition"
           >
@@ -308,9 +371,65 @@ export const WarehouseTransfersView: React.FC = () => {
           </button>
         </div>
 
-        {/* Labels Selection Panel */}
+        {/* Labels Selection & Live QR Scanning Panel */}
         {itemMode === 'labels' && (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
+            <InlineQrScannerBox
+              accent="emerald"
+              title="اسکن لیبل QR جهت حواله بین انبار"
+              subtitle="طاقه یا کامپکت‌های خروجی از انبار مبدا را با بارکدخوان لیزری یا دوربین گوشی اسکن کنید تا خودکار به لیست حواله اضافه شوند."
+              onScanCode={handleScanTransferLabel}
+              disabled={warehouses.length < 2}
+              extraRight={
+                selectedLabelsSummary.count > 0 ? (
+                  <span className="px-2.5 py-1.5 rounded-xl bg-emerald-700 text-white text-[11px] font-black font-mono">
+                    {selectedLabelsSummary.count} لیبل · {selectedLabelsSummary.weightKg.toFixed(2)} kg
+                  </span>
+                ) : null
+              }
+            />
+
+            {selectedLabelsList.length > 0 && (
+              <div className="rounded-xl border border-[#C6E2DC] bg-[#ECF5F3]/50 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-black text-[#0F5C52]">
+                    لیبل‌های آماده انتقال ({selectedLabelsSummary.count} طاقه/کامپکت · جمع وزن {selectedLabelsSummary.weightKg.toFixed(2)} kg)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLabelIds([])}
+                    className="text-[11px] font-bold text-rose-700 hover:underline"
+                  >
+                    پاک کردن لیست انتخابی
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                  {selectedLabelsList.map((lbl) => (
+                    <span
+                      key={lbl.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#C6E2DC] text-[11px]"
+                    >
+                      <span className="font-mono font-bold text-[#0F5C52]" dir="ltr">
+                        {lbl.qrCode}
+                      </span>
+                      <span className="text-slate-700 font-semibold">{lbl.productTitle}</span>
+                      <span className="text-slate-500">({lbl.colorName})</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {Number(lbl.weightKg).toFixed(2)}kg
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleLabel(lbl.id)}
+                        className="text-slate-400 hover:text-rose-600 transition-colors"
+                        title="حذف از لیست حواله"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative flex-1 min-w-[180px]">
                 <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2" />
@@ -492,7 +611,7 @@ export const WarehouseTransfersView: React.FC = () => {
             </button>
           </div>
         )}
-      </form>
+      </div>
 
       {/* Transfer History Table */}
       <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
@@ -621,9 +740,8 @@ export const WarehouseTransfersView: React.FC = () => {
                       <td className="p-2 border-l border-[#E5E5DF] text-left font-mono font-bold">
                         {Number(it.quantity).toFixed(2)} {it.unit}
                       </td>
-                      <td className="p-2 text-[11px] font-mono text-[#5C5C57]">
-                        {[it.colorName, ...(it.qrCodes || []).slice(0, 6)].filter(Boolean).join(' · ')}
-                        {(it.qrCodes?.length || 0) > 6 ? ` (+${(it.qrCodes?.length || 0) - 6})` : ''}
+                      <td className="p-2 text-[11px] font-mono text-[#5C5C57] break-words">
+                        {[it.colorName, ...(it.qrCodes || [])].filter(Boolean).join(' · ')}
                       </td>
                     </tr>
                   ))}

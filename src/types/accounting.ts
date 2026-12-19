@@ -134,6 +134,9 @@ export interface StockAdjustment {
   reason: string;
   voucherId?: string;
   voucherNumber?: number;
+  warehouseId?: string;
+  warehousePath?: string;
+  qrCodes?: string[];
 }
 
 export type ProductKind = 'fabric' | 'yarn' | 'other';
@@ -467,7 +470,7 @@ export interface Warehouse {
 }
 
 export type FabricPackageType = 'roll' | 'compact'; // طاقه | کامپکت
-export type FabricLabelStatus = 'in_stock' | 'reserved' | 'dispatched';
+export type FabricLabelStatus = 'in_stock' | 'reserved' | 'dispatched' | 'adjusted_out';
 
 export interface FabricLabel {
   id: string;

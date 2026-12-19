@@ -404,6 +404,7 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
             <option value="in_stock">موجود در انبار</option>
             <option value="reserved">رزرو حواله در حال اسکن</option>
             <option value="dispatched">خارج شده از انبار</option>
+            <option value="adjusted_out">کسری انبارگردانی</option>
           </select>
         </div>
 
@@ -558,6 +559,19 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
                             <div className="text-[10px] text-[#B91C1C] font-medium">
                               یک‌بارمصرف • غیرقابل فروش مجدد
                             </div>
+                          </div>
+                        )}
+                        {lbl.status === 'adjusted_out' && (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1.5 text-[#B91C1C] font-semibold text-[11px]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#B91C1C]" />
+                              کسری انبارگردانی
+                            </span>
+                            {lbl.notes && (
+                              <div className="text-[10px] text-[#5C5C57] max-w-[180px] truncate" title={lbl.notes}>
+                                {lbl.notes}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
