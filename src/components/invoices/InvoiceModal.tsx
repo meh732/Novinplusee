@@ -1184,6 +1184,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   type="button"
                   onClick={() => addItemRow(true)}
                   id="btn-add-item-row"
+                  data-kb-add-row="true"
                   className="flex items-center gap-1 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition shadow-xs"
                 >
                   <Plus className="w-3.5 h-3.5" />

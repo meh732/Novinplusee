@@ -397,6 +397,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                   type="button"
                   onClick={addItemRow}
                   id="btn-add-voucher-item"
+                  data-kb-add-row="true"
                   className="flex items-center gap-1 px-3 py-1.5 bg-[#ECF5F3] hover:bg-[#DDF0EB] text-[#0F5C52] border border-[#C6E2DC] rounded-lg text-xs font-semibold transition"
                 >
                   <Plus className="w-3.5 h-3.5" />

@@ -33,6 +33,10 @@ import { ReceiptPaymentModal } from './components/finance/ReceiptPaymentModal';
 import { InitialFinancialYearModal } from './components/settings/InitialFinancialYearModal';
 import { OfflineActivationGate } from './components/common/OfflineActivationGate';
 import { OfflineIndicator } from './components/common/PWAStatusAndInstall';
+import { NumpadCalculatorModal } from './components/common/NumpadCalculatorModal';
+import { KeyboardCommandPalette } from './components/common/KeyboardCommandPalette';
+import { KeyboardShortcutsModal } from './components/common/KeyboardShortcutsModal';
+import { useGlobalKeyboardSystem } from './hooks/useGlobalKeyboardSystem';
 import { Invoice } from './types/accounting';
 import { toPersianDigits } from './utils/dateUtils';
 
@@ -167,6 +171,27 @@ const AccountingApp: React.FC = () => {
   const [quickFinanceModalType, setQuickFinanceModalType] = useState<'receipt' | 'payment' | null>(
     null
   );
+  const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
+  const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  const { lastFocusedInputRef } = useGlobalKeyboardSystem({
+    enabled: !isAuthLoading && !requiresLogin,
+    canAccessSection,
+    canCreate: hasPermission('canCreate'),
+    onNavigate: setActiveTab,
+    onOpenInvoice: () => setIsInvoiceModalOpen(true),
+    onOpenVoucher: () => setIsVoucherModalOpen(true),
+    onOpenReceipt: () => setQuickFinanceModalType('receipt'),
+    onOpenPayment: () => setQuickFinanceModalType('payment'),
+    onOpenExpense: () => setIsExpenseModalOpen(true),
+    isShortcutsOpen: isShortcutsModalOpen,
+    setIsShortcutsOpen: setIsShortcutsModalOpen,
+    isCalculatorOpen,
+    setIsCalculatorOpen,
+    isCommandPaletteOpen,
+    setIsCommandPaletteOpen,
+  });
 
   // Navigate to exact tab when user clicks an OS notification
   useEffect(() => {
@@ -319,6 +344,9 @@ const AccountingApp: React.FC = () => {
         onOpenQuickPayment={() => setQuickFinanceModalType('payment')}
         onOpenQuickReceipt={() => setQuickFinanceModalType('receipt')}
         onOpenBackupManager={() => setIsBackupModalOpen(true)}
+        onOpenCalculator={() => setIsCalculatorOpen((prev) => !prev)}
+        onOpenShortcuts={() => setIsShortcutsModalOpen((prev) => !prev)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen((prev) => !prev)}
         onToggleMobileMenu={() => setIsMobileDrawerOpen(true)}
         onSearchChange={setSearchQuery}
         chatUnreadCount={chatUnreadCount}
@@ -742,6 +770,41 @@ const AccountingApp: React.FC = () => {
       )}
 
       <InitialFinancialYearModal isOpen={!settings.financialYear || financialYears.length === 0} />
+
+      {/* Enterprise Keyboard & Numpad Utilities */}
+      <NumpadCalculatorModal
+        isOpen={isCalculatorOpen}
+        onClose={() => setIsCalculatorOpen(false)}
+        targetInputRef={lastFocusedInputRef}
+        currency={settings.currency}
+      />
+
+      <KeyboardCommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        canAccessSection={canAccessSection}
+        canCreate={hasPermission('canCreate')}
+        canManageBackup={hasPermission('canManageBackupAndYearEnd')}
+        onNavigate={setActiveTab}
+        onOpenInvoice={() => setIsInvoiceModalOpen(true)}
+        onOpenVoucher={() => setIsVoucherModalOpen(true)}
+        onOpenReceipt={() => setQuickFinanceModalType('receipt')}
+        onOpenPayment={() => setQuickFinanceModalType('payment')}
+        onOpenExpense={() => setIsExpenseModalOpen(true)}
+        onOpenBackup={() => setIsBackupModalOpen(true)}
+        onOpenCalculator={() => setIsCalculatorOpen(true)}
+        onOpenShortcuts={() => setIsShortcutsModalOpen(true)}
+        onToggleCurrency={() =>
+          updateSettings({ currency: settings.currency === 'تومان' ? 'ریال' : 'تومان' })
+        }
+        currency={settings.currency}
+      />
+
+      <KeyboardShortcutsModal
+        isOpen={isShortcutsModalOpen}
+        onClose={() => setIsShortcutsModalOpen(false)}
+        onOpenCalculator={() => setIsCalculatorOpen(true)}
+      />
     </div>
   );
 };

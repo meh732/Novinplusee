@@ -1197,6 +1197,8 @@ export const ChequeBookSection: React.FC<ChequeBookSectionProps> = ({
                 <input
                   ref={quickInputRef}
                   type="text"
+                  data-kb-enter="native"
+                  data-kb-numpad="off"
                   dir={
                     quickEntryInput
                       ? QUICK_ENTRY_MODES.find((m) => m.id === quickEntryMode)?.dir || 'ltr'

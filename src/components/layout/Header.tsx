@@ -35,6 +35,8 @@ import {
   LogOut,
   UserCheck,
   MessageSquare,
+  Calculator,
+  Keyboard,
 } from 'lucide-react';
 import { getCurrentShamsiDate, toPersianDigits } from '../../utils/dateUtils';
 import type { ElectronServerStatus } from '../../vite-env';
@@ -56,6 +58,9 @@ interface HeaderProps {
   onOpenQuickPayment?: () => void;
   onOpenQuickReceipt?: () => void;
   onOpenBackupManager: () => void;
+  onOpenCalculator?: () => void;
+  onOpenShortcuts?: () => void;
+  onOpenCommandPalette?: () => void;
   onSearchChange: (query: string) => void;
   onToggleMobileMenu?: () => void;
   onNavigate?: (tab: NavTab) => void;
@@ -71,6 +76,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenQuickPayment,
   onOpenQuickReceipt,
   onOpenBackupManager,
+  onOpenCalculator,
+  onOpenShortcuts,
+  onOpenCommandPalette,
   onSearchChange,
   onToggleMobileMenu,
   onNavigate,
@@ -222,21 +230,61 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Zone 2: Quiet Compact Search Bar */}
         <div className="flex-1 max-w-xs hidden lg:block">
-          <div className="relative">
+          <div className="relative flex items-center">
             <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               id="global-search-input"
+              data-kb-enter="native"
               value={searchQuery}
               onChange={handleSearch}
               placeholder="جستجوی سریع..."
-              className="w-full pl-2.5 pr-8 py-1 text-[11.5px] bg-[#F4F4F0] hover:bg-[#EFEFEA] focus:bg-white border border-transparent focus:border-[#0F5C52] rounded-lg outline-none transition text-[#171717] placeholder:text-[#8A8A82]"
+              className="w-full pl-14 pr-8 py-1 text-[11.5px] bg-[#F4F4F0] hover:bg-[#EFEFEA] focus:bg-white border border-transparent focus:border-[#0F5C52] rounded-lg outline-none transition text-[#171717] placeholder:text-[#8A8A82]"
             />
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title="فرمان و جستجوی سریع (Ctrl+K یا F8)"
+                dir="ltr"
+                className="absolute left-1.5 px-1.5 py-0.5 text-[9.5px] font-mono font-semibold text-[#6B6B63] hover:text-[#0F5C52] bg-white/90 border border-[#DFDFD7] rounded transition"
+              >
+                Ctrl+K
+              </button>
+            )}
           </div>
         </div>
 
         {/* Zone 3: Compact Focused Actions */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Numpad Accounting Calculator Shortcut */}
+          {onOpenCalculator && (
+            <button
+              id="btn-header-calculator"
+              type="button"
+              onClick={onOpenCalculator}
+              aria-label="ماشین‌حساب حسابداری"
+              title="ماشین‌حساب حسابداری (Alt + Numpad *)"
+              className="h-7.5 w-7.5 rounded-lg flex items-center justify-center text-[#5C5C57] hover:text-[#0F5C52] hover:bg-[#ECF5F3] transition"
+            >
+              <Calculator className="w-4 h-4" />
+            </button>
+          )}
+
+          {/* Keyboard & Numpad Shortcuts Guide (Desktop) */}
+          {onOpenShortcuts && (
+            <button
+              id="btn-header-shortcuts"
+              type="button"
+              onClick={onOpenShortcuts}
+              aria-label="راهنمای کلیدهای میانبر کیبورد"
+              title="راهنمای کیبورد و نامپد (F1)"
+              className="hidden md:flex h-7.5 w-7.5 rounded-lg items-center justify-center text-[#5C5C57] hover:text-[#0F5C52] hover:bg-[#ECF5F3] transition"
+            >
+              <Keyboard className="w-4 h-4" />
+            </button>
+          )}
+
           {/* Internal Chat Shortcut */}
           {onNavigate && (
             <button
@@ -579,6 +627,44 @@ export const Header: React.FC<HeaderProps> = ({
                       </span>
                     </button>
 
+                    {onOpenCalculator && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowUtilitiesMenu(false);
+                          onOpenCalculator();
+                        }}
+                        className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-center justify-between transition"
+                      >
+                        <span className="flex items-center gap-2.5 text-[#262624] font-medium">
+                          <Calculator className="w-4 h-4 text-[#0F5C52]" />
+                          <span>ماشین‌حساب حسابداری</span>
+                        </span>
+                        <span dir="ltr" className="hidden sm:inline text-[10.5px] font-mono text-[#8A8A82]">
+                          Alt+*
+                        </span>
+                      </button>
+                    )}
+
+                    {onOpenShortcuts && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowUtilitiesMenu(false);
+                          onOpenShortcuts();
+                        }}
+                        className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-center justify-between transition"
+                      >
+                        <span className="flex items-center gap-2.5 text-[#262624] font-medium">
+                          <Keyboard className="w-4 h-4 text-[#5C5C57]" />
+                          <span>راهنمای کیبورد و نامپد</span>
+                        </span>
+                        <span dir="ltr" className="hidden sm:inline text-[10.5px] font-mono text-[#8A8A82]">
+                          F1
+                        </span>
+                      </button>
+                    )}
+
                     {!isInstalled && (
                       <button
                         id="btn-install-pwa"
@@ -667,13 +753,18 @@ export const Header: React.FC<HeaderProps> = ({
                       onOpenQuickInvoice();
                       setShowQuickMenu(false);
                     }}
-                    className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-start gap-2.5 transition"
+                    className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-start justify-between gap-2 transition"
                   >
-                    <ShoppingCart className="w-4 h-4 text-[#0F5C52] mt-0.5 shrink-0" />
-                    <div>
-                      <div className="font-semibold text-[#171717]">فاکتور فروش یا خرید</div>
-                      <div className="text-[11px] text-[#8A8A82]">ثبت اقلام، تسویه و سند خودکار</div>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <ShoppingCart className="w-4 h-4 text-[#0F5C52] mt-0.5 shrink-0" />
+                      <div>
+                        <div className="font-semibold text-[#171717]">فاکتور فروش یا خرید</div>
+                        <div className="text-[11px] text-[#8A8A82]">ثبت اقلام، تسویه و سند خودکار</div>
+                      </div>
                     </div>
+                    <kbd dir="ltr" className="hidden sm:inline-block px-1 py-0.5 text-[9.5px] font-mono text-[#8A8A82] bg-[#F7F7F5] border border-[#E5E5DF] rounded shrink-0">
+                      F2
+                    </kbd>
                   </button>
 
                   {onOpenQuickPayment && (
@@ -683,13 +774,18 @@ export const Header: React.FC<HeaderProps> = ({
                         onOpenQuickPayment();
                         setShowQuickMenu(false);
                       }}
-                      className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-start gap-2.5 transition"
+                      className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-start justify-between gap-2 transition"
                     >
-                      <ArrowUpRight className="w-4 h-4 text-[#B91C1C] mt-0.5 shrink-0" />
-                      <div>
-                        <div className="font-semibold text-[#171717]">ثبت پرداخت وجه</div>
-                        <div className="text-[11px] text-[#8A8A82]">ارسال به کارتابل تایید مدیریت</div>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <ArrowUpRight className="w-4 h-4 text-[#B91C1C] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="font-semibold text-[#171717]">ثبت پرداخت وجه</div>
+                          <div className="text-[11px] text-[#8A8A82]">ارسال به کارتابل تایید مدیریت</div>
+                        </div>
                       </div>
+                      <kbd dir="ltr" className="hidden sm:inline-block px-1 py-0.5 text-[9.5px] font-mono text-[#8A8A82] bg-[#F7F7F5] border border-[#E5E5DF] rounded shrink-0">
+                        F6
+                      </kbd>
                     </button>
                   )}
 
@@ -700,13 +796,18 @@ export const Header: React.FC<HeaderProps> = ({
                         onOpenQuickReceipt();
                         setShowQuickMenu(false);
                       }}
-                      className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-start gap-2.5 transition"
+                      className="w-full text-right px-3 py-2.5 rounded-xl hover:bg-[#F4F4F0] flex items-start justify-between gap-2 transition"
                     >
-                      <ArrowDownLeft className="w-4 h-4 text-[#15803D] mt-0.5 shrink-0" />
-                      <div>
-                        <div className="font-semibold text-[#171717]">دریافت وجه</div>
-                        <div className="text-[11px] text-[#8A8A82]">واریز به حساب بانکی یا صندوق</div>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <ArrowDownLeft className="w-4 h-4 text-[#15803D] mt-0.5 shrink-0" />
+                        <div>
+                          <div className="font-semibold text-[#171717]">دریافت وجه</div>
+                          <div className="text-[11px] text-[#8A8A82]">واریز به حساب بانکی یا صندوق</div>
+                        </div>
                       </div>
+                      <kbd dir="ltr" className="hidden sm:inline-block px-1 py-0.5 text-[9.5px] font-mono text-[#8A8A82] bg-[#F7F7F5] border border-[#E5E5DF] rounded shrink-0">
+                        F4
+                      </kbd>
                     </button>
                   )}
 
@@ -718,10 +819,15 @@ export const Header: React.FC<HeaderProps> = ({
                       onOpenQuickVoucher();
                       setShowQuickMenu(false);
                     }}
-                    className="w-full text-right px-3 py-2 rounded-xl hover:bg-[#F4F4F0] flex items-center gap-2.5 text-[#262624] font-medium transition"
+                    className="w-full text-right px-3 py-2 rounded-xl hover:bg-[#F4F4F0] flex items-center justify-between gap-2 text-[#262624] font-medium transition"
                   >
-                    <FileText className="w-4 h-4 text-[#5C5C57]" />
-                    <span>سند حسابداری دستی</span>
+                    <span className="flex items-center gap-2.5">
+                      <FileText className="w-4 h-4 text-[#5C5C57]" />
+                      <span>سند حسابداری دستی</span>
+                    </span>
+                    <kbd dir="ltr" className="hidden sm:inline-block px-1 py-0.5 text-[9.5px] font-mono text-[#8A8A82] bg-[#F7F7F5] border border-[#E5E5DF] rounded shrink-0">
+                      F3
+                    </kbd>
                   </button>
 
                   <button
@@ -730,10 +836,15 @@ export const Header: React.FC<HeaderProps> = ({
                       onOpenQuickExpense();
                       setShowQuickMenu(false);
                     }}
-                    className="w-full text-right px-3 py-2 rounded-xl hover:bg-[#F4F4F0] flex items-center gap-2.5 text-[#262624] font-medium transition"
+                    className="w-full text-right px-3 py-2 rounded-xl hover:bg-[#F4F4F0] flex items-center justify-between gap-2 text-[#262624] font-medium transition"
                   >
-                    <CreditCard className="w-4 h-4 text-[#5C5C57]" />
-                    <span>ثبت هزینه جدید</span>
+                    <span className="flex items-center gap-2.5">
+                      <CreditCard className="w-4 h-4 text-[#5C5C57]" />
+                      <span>ثبت هزینه جدید</span>
+                    </span>
+                    <kbd dir="ltr" className="hidden sm:inline-block px-1 py-0.5 text-[9.5px] font-mono text-[#8A8A82] bg-[#F7F7F5] border border-[#E5E5DF] rounded shrink-0">
+                      F7
+                    </kbd>
                   </button>
 
                   <button
