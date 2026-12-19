@@ -888,6 +888,126 @@ async function setupAccountingServerCore(app, options = {}) {
     }
   });
 
+  // 5.5 Standalone Management Yarn & Weaver Tracking (strictly isolated from accounting & P&L)
+  const weavingFilePath = path.join(pgEngine.dataDir || path.join(appRoot, 'data'), 'weaving-ledger.json');
+
+  const readWeavingStore = () => {
+    try {
+      if (fs.existsSync(weavingFilePath)) {
+        const raw = fs.readFileSync(weavingFilePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            weavers: Array.isArray(parsed.weavers) ? parsed.weavers : [],
+            transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+            updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+          };
+        }
+      }
+    } catch (err) {
+      console.error('[Weaving Store] Read warning:', err.message);
+    }
+    return { weavers: [], transactions: [], updatedAt: new Date().toISOString() };
+  };
+
+  app.get('/api/weaving', async (req, res) => {
+    const user = await requireAuthenticatedUser(req, res);
+    if (!user) return;
+    res.json({ ok: true, data: readWeavingStore() });
+  });
+
+  app.post('/api/weaving', async (req, res) => {
+    const user = await requireAuthenticatedUser(req, res);
+    if (!user) return;
+    const canWrite =
+      user.role === 'admin' ||
+      user.role === 'manager' ||
+      user.permissions?.canCreate ||
+      user.permissions?.canEdit;
+    if (!canWrite) {
+      res.status(403).json({ ok: false, error: 'دسترسی ویرایش گزارش بافندگی ندارید.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const nextStore = {
+        weavers: Array.isArray(body.weavers) ? body.weavers : [],
+        transactions: Array.isArray(body.transactions) ? body.transactions : [],
+        updatedAt: new Date().toISOString(),
+      };
+      const dir = path.dirname(weavingFilePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${weavingFilePath}.tmp.${Date.now()}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(nextStore, null, 2), 'utf8');
+      fs.renameSync(tmpPath, weavingFilePath);
+      res.json({ ok: true, data: nextStore });
+    } catch (err) {
+      console.error('[Weaving Store] Save error:', err);
+      res.status(500).json({ ok: false, error: 'خطا در ذخیره اطلاعات نخ و بافندگی' });
+    }
+  });
+
+  // 5.5.1 Warehouse Inbound Receipts (Scale) & Inter-Warehouse Transfers (atomic persistence)
+  const warehouseOpsFilePath = path.join(pgEngine.dataDir || path.join(appRoot, 'data'), 'warehouse-ops.json');
+
+  const readWarehouseOpsStore = () => {
+    try {
+      if (fs.existsSync(warehouseOpsFilePath)) {
+        const raw = fs.readFileSync(warehouseOpsFilePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            receipts: Array.isArray(parsed.receipts) ? parsed.receipts : [],
+            transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],
+            updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+          };
+        }
+      }
+    } catch (err) {
+      console.error('[WarehouseOps Store] Read warning:', err.message);
+    }
+    return { receipts: [], transfers: [], updatedAt: new Date().toISOString() };
+  };
+
+  app.get('/api/warehouse-ops', async (req, res) => {
+    const user = await requireAuthenticatedUser(req, res);
+    if (!user) return;
+    res.json({ ok: true, data: readWarehouseOpsStore() });
+  });
+
+  app.post('/api/warehouse-ops', async (req, res) => {
+    const user = await requireAuthenticatedUser(req, res);
+    if (!user) return;
+    const canWrite =
+      user.role === 'admin' ||
+      user.role === 'warehouse' ||
+      user.role === 'warehouse_clerk' ||
+      user.permissions?.canManageWarehouses ||
+      user.permissions?.canCreate ||
+      user.permissions?.canEdit;
+    if (!canWrite) {
+      res.status(403).json({ ok: false, error: 'دسترسی ثبت رسید یا حواله انبار ندارید.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const nextStore = {
+        receipts: Array.isArray(body.receipts) ? body.receipts : [],
+        transfers: Array.isArray(body.transfers) ? body.transfers : [],
+        updatedAt: new Date().toISOString(),
+      };
+      const dir = path.dirname(warehouseOpsFilePath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${warehouseOpsFilePath}.tmp.${Date.now()}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(nextStore, null, 2), 'utf8');
+      fs.renameSync(tmpPath, warehouseOpsFilePath);
+      res.json({ ok: true, data: nextStore });
+    } catch (err) {
+      console.error('[WarehouseOps Store] Save error:', err);
+      res.status(500).json({ ok: false, error: 'خطا در ذخیره رسیدها و حواله‌های انبار' });
+    }
+  });
+
   // 6. Reset database transactional records in PostgreSQL (admin or backup/yearEnd permission only)
   app.post('/api/reset', async (req, res) => {
     const user = await requireAuthenticatedUser(req, res);

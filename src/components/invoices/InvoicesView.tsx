@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
-import { Invoice, InvoiceType } from '../../types/accounting';
+import { FabricLabel, Invoice, InvoiceType } from '../../types/accounting';
 import { formatCurrency } from '../../utils/dateUtils';
 import { InvoicePrintModal } from './InvoicePrintModal';
 import { InvoiceModal } from './InvoiceModal';
+import { FabricLabelPrintModal } from '../warehouses/FabricLabelPrintModal';
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
 import {
   Plus,
@@ -11,6 +12,7 @@ import {
   Printer,
   Edit2,
   Trash2,
+  QrCode,
 } from 'lucide-react';
 
 interface InvoicesViewProps {
@@ -18,11 +20,12 @@ interface InvoicesViewProps {
 }
 
 export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all' }) => {
-  const { invoices, deleteInvoice, settings } = useAccounting();
+  const { invoices, fabricLabels, deleteInvoice, settings } = useAccounting();
 
   const [activeTypeTab, setActiveTypeTab] = useState<InvoiceType | 'all'>(initialFilter);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedInvoiceForPrint, setSelectedInvoiceForPrint] = useState<Invoice | null>(null);
+  const [labelsToPrint, setLabelsToPrint] = useState<FabricLabel[] | null>(null);
   const [selectedInvoiceForEdit, setSelectedInvoiceForEdit] = useState<Invoice | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [modalDefaultType, setModalDefaultType] = useState<InvoiceType>('sales');
@@ -213,6 +216,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
                       : 'text-[#5C5C57]';
 
                   const isFullyPaid = inv.settlement.creditAmount === 0;
+                  const invLabels =
+                    inv.type === 'purchase'
+                      ? fabricLabels.filter(
+                          (l) =>
+                            l.purchaseInvoiceId === inv.id ||
+                            (inv.warehouseReceiptId && l.receiptId === inv.warehouseReceiptId)
+                        )
+                      : [];
 
                   return (
                     <tr key={inv.id} className="hover:bg-[#FBFBF9] transition">
@@ -221,6 +232,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
                         {inv.dispatchNumber && (
                           <div className="text-[10px] font-sans font-semibold text-[#0F5C52] mt-0.5">
                             حواله #{inv.dispatchNumber}
+                          </div>
+                        )}
+                        {inv.warehouseReceiptNumber && (
+                          <div className="text-[10px] font-sans font-semibold text-[#B45309] mt-0.5">
+                            رسید انبار #{inv.warehouseReceiptNumber}
                           </div>
                         )}
                       </td>
@@ -266,6 +282,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
                           </div>
                         ) : (
                           <div className="flex items-center justify-center gap-1">
+                            {invLabels.length > 0 && (
+                              <button
+                                onClick={() => setLabelsToPrint(invLabels)}
+                                title={`چاپ ${invLabels.length} لیبل بارکد خرید`}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-1 text-[#0F5C52] bg-[#ECF5F3] hover:bg-[#DDF0EC] rounded-lg transition text-[10px] font-bold"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span className="font-mono">{invLabels.length}</span>
+                              </button>
+                            )}
                             <button
                               onClick={() => setSelectedInvoiceForPrint(inv)}
                               title="چاپ فاکتور رسمی"
@@ -314,6 +340,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
           onSavedAndPrint={(inv) => {
             setSelectedInvoiceForPrint(inv);
           }}
+          onPurchaseLabelsGenerated={(generatedLabels) => {
+            setLabelsToPrint(generatedLabels);
+          }}
         />
       )}
 
@@ -322,6 +351,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ initialFilter = 'all
         <InvoicePrintModal
           invoice={selectedInvoiceForPrint}
           onClose={() => setSelectedInvoiceForPrint(null)}
+        />
+      )}
+
+      {/* Auto-generated Purchase QR Labels Print Modal */}
+      {labelsToPrint && (
+        <FabricLabelPrintModal
+          labels={labelsToPrint}
+          onClose={() => setLabelsToPrint(null)}
         />
       )}
     </div>

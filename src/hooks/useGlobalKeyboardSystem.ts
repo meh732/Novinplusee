@@ -23,6 +23,9 @@ interface UseGlobalKeyboardSystemOptions {
   canAccessSection: (sectionKey: ReturnType<typeof navTabToSectionKey>) => boolean;
   canCreate: boolean;
   onNavigate: (tab: NavTab) => void;
+  onGoBackMenu?: () => void;
+  onGoForwardMenu?: () => void;
+  onStepMenu?: (delta: -1 | 1) => void;
   onOpenInvoice: () => void;
   onOpenVoucher: () => void;
   onOpenReceipt: () => void;
@@ -32,6 +35,7 @@ interface UseGlobalKeyboardSystemOptions {
   setIsShortcutsOpen: Dispatch<SetStateAction<boolean>>;
   isCalculatorOpen: boolean;
   setIsCalculatorOpen: Dispatch<SetStateAction<boolean>>;
+  onFocusCalculator?: () => void;
   isCommandPaletteOpen: boolean;
   setIsCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
 }
@@ -71,7 +75,8 @@ export function useGlobalKeyboardSystem(options: UseGlobalKeyboardSystemOptions)
       const target = e.target as HTMLElement | null;
       const inUtilityModal = Boolean(target?.closest('[data-kb-utility="true"]'));
 
-      // 1. Escape: close topmost keyboard utility modal first (handled cleanly)
+      // 1. Escape: close Command Palette or Shortcuts modal first;
+      // only close floating Calculator on Escape if focus is inside the calculator itself!
       if (e.code === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey) {
         if (opts.isCommandPaletteOpen) {
           e.preventDefault();
@@ -79,16 +84,16 @@ export function useGlobalKeyboardSystem(options: UseGlobalKeyboardSystemOptions)
           opts.setIsCommandPaletteOpen(false);
           return;
         }
-        if (opts.isCalculatorOpen) {
-          e.preventDefault();
-          e.stopPropagation();
-          opts.setIsCalculatorOpen(false);
-          return;
-        }
         if (opts.isShortcutsOpen) {
           e.preventDefault();
           e.stopPropagation();
           opts.setIsShortcutsOpen(false);
+          return;
+        }
+        if (opts.isCalculatorOpen && target?.closest('[data-kb-calculator="true"]')) {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.setIsCalculatorOpen(false);
           return;
         }
         // Let native component Escape handlers run first; bubble listener handles closing generic modals
@@ -218,13 +223,47 @@ export function useGlobalKeyboardSystem(options: UseGlobalKeyboardSystemOptions)
         }
       }
 
-      // 4. Alt + Numpad / Alt + Digit Ergonomic Accounting Navigation & Tools
+      // 4. Alt + Numpad / Alt + Digit / Alt + Arrows Ergonomic Accounting Navigation & Tools
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        // Alt + Numpad * => Toggle Floating Accounting Calculator
+        // Alt + ArrowRight => Back to previous visited menu (RTL back)
+        if (e.code === 'ArrowRight' && opts.onGoBackMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onGoBackMenu();
+          return;
+        }
+        // Alt + ArrowLeft => Forward to next visited menu (RTL forward)
+        if (e.code === 'ArrowLeft' && opts.onGoForwardMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onGoForwardMenu();
+          return;
+        }
+        // Alt + ArrowUp / Alt + PageUp => Previous menu in sidebar order
+        if ((e.code === 'ArrowUp' || e.code === 'PageUp') && opts.onStepMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onStepMenu(-1);
+          return;
+        }
+        // Alt + ArrowDown / Alt + PageDown => Next menu in sidebar order
+        if ((e.code === 'ArrowDown' || e.code === 'PageDown') && opts.onStepMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onStepMenu(1);
+          return;
+        }
+        // Alt + Numpad * => Open, Focus (if passive), or Close Floating Accounting Calculator
         if (e.code === 'NumpadMultiply') {
           e.preventDefault();
           e.stopPropagation();
-          opts.setIsCalculatorOpen((prev) => !prev);
+          if (!opts.isCalculatorOpen) {
+            opts.setIsCalculatorOpen(true);
+          } else if (!target?.closest('[data-kb-calculator="true"]') && opts.onFocusCalculator) {
+            opts.onFocusCalculator();
+          } else {
+            opts.setIsCalculatorOpen(false);
+          }
           return;
         }
         // Alt + Numpad / => Toggle Quick Command Palette

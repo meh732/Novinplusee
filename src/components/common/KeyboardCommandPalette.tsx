@@ -23,6 +23,7 @@ import {
   ArrowUpRight,
   Database,
   CornerDownLeft,
+  Layers,
 } from 'lucide-react';
 import type { NavTab } from '../layout/Sidebar';
 import { navTabToSectionKey } from '../layout/Sidebar';
@@ -219,6 +220,13 @@ export const KeyboardCommandPalette: React.FC<KeyboardCommandPaletteProps> = ({
         keywords: 'گزارش تراز سود زیان reports 9',
         shortcutHint: 'Alt+9',
         icon: BarChart3,
+      },
+      {
+        tab: 'weaving',
+        title: 'مدیریت نخ و بافندگی (مانده نخ نزد بافندگان)',
+        subtitle: 'تحویل نخ، دریافت طاقه، کسر ضایعات و گزارش مدیریتی مستقل',
+        keywords: 'نخ بافندگی بافنده طاقه پارچه ضایعات weaving yarn',
+        icon: Layers,
       },
       {
         tab: 'banks',

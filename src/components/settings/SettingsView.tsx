@@ -75,6 +75,17 @@ export const SettingsView: React.FC = () => {
     settings.invoiceFooterNote || 'کلیه اجناس فروخته شده طبق شرایط گارانتی معتبر شرکت می‌باشد. از اعتماد شما سپاسگزاریم.'
   );
 
+  // Warehouse Receipt, Scale & Purchase Workflow Rules
+  const [requireReceiptBeforePurchase, setRequireReceiptBeforePurchase] = useState(
+    settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true
+  );
+  const [exemptYarnFromReceipt, setExemptYarnFromReceipt] = useState(
+    settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true
+  );
+  const [autoPrintLabelOnScale, setAutoPrintLabelOnScale] = useState(
+    settings.warehouseWorkflow?.autoPrintLabelOnScale ?? true
+  );
+
   // Bot Backup & Warehouse/Customer Dispatch State
   const [botEnabled, setBotEnabled] = useState(settings.botBackup?.enabled || false);
   const [botIntervalHours, setBotIntervalHours] = useState(settings.botBackup?.intervalHours || 6);
@@ -145,6 +156,9 @@ export const SettingsView: React.FC = () => {
     setBaleWarehouseChatIds(settings.botBackup?.baleWarehouseChatIds || '');
     setAutoSendBijakToWarehouseBot(settings.botBackup?.autoSendBijakToWarehouseBot ?? true);
     setAutoSendInvoiceToCustomerBot(settings.botBackup?.autoSendInvoiceToCustomerBot ?? true);
+    setRequireReceiptBeforePurchase(settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true);
+    setExemptYarnFromReceipt(settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true);
+    setAutoPrintLabelOnScale(settings.warehouseWorkflow?.autoPrintLabelOnScale ?? true);
   }, [settings]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -164,6 +178,11 @@ export const SettingsView: React.FC = () => {
       postalCode,
       address,
       invoiceFooterNote,
+      warehouseWorkflow: {
+        requireReceiptBeforePurchase,
+        exemptYarnFromReceipt,
+        autoPrintLabelOnScale,
+      },
       botBackup: {
         enabled: botEnabled,
         intervalHours: Number(botIntervalHours) || 6,
@@ -513,6 +532,65 @@ export const SettingsView: React.FC = () => {
                 <div className="font-semibold text-[#171717]">صدور خودکار اسناد حسابداری دوبل</div>
                 <div className="text-[#5C5C57] text-[11px] mt-0.5">
                   با فعال بودن این گزینه، هنگام ثبت فاکتورهای فروش، خرید، مرجوعی، تسویه‌ها و تراکنش‌های جاری شرکا، سند دوبل متناظر بلافاصله صادر می‌گردد.
+                </div>
+              </div>
+            </label>
+          </div>
+
+          {/* Warehouse Receipt, Scale & Yarn Exemption Workflow Settings */}
+          <div className="p-4 bg-[#ECF5F3]/50 rounded-xl border border-[#C6E2DC] space-y-3">
+            <div className="font-bold text-[#0F5C52] text-xs flex items-center gap-2">
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>قوانین رسید انبار، باسکول و فاکتور خرید</span>
+            </div>
+
+            <label className="flex items-start gap-2.5 cursor-pointer bg-white p-3 rounded-lg border border-[#E5E5DF]">
+              <input
+                type="checkbox"
+                checked={requireReceiptBeforePurchase}
+                onChange={(e) => setRequireReceiptBeforePurchase(e.target.checked)}
+                className="mt-0.5 accent-[#0F5C52]"
+              />
+              <div>
+                <div className="font-semibold text-[#171717]">
+                  الزام ثبت رسید انبار (باسکول) پیش از صدور فاکتور خرید
+                </div>
+                <div className="text-[#5C5C57] text-[11px] mt-0.5">
+                  ابتدا کالا روی باسکول توزین، لیبل QR صادر و رسید انبار ثبت می‌شود؛ سپس فاکتور خرید دقیقاً بر مبنای همان رسید صادر می‌گردد (بدون افزایش تکراری موجودی).
+                </div>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-2.5 cursor-pointer bg-white p-3 rounded-lg border border-[#E5E5DF]">
+              <input
+                type="checkbox"
+                checked={exemptYarnFromReceipt}
+                onChange={(e) => setExemptYarnFromReceipt(e.target.checked)}
+                className="mt-0.5 accent-[#0F5C52]"
+              />
+              <div>
+                <div className="font-semibold text-[#171717]">
+                  معافیت کالاهای «نخ» از نیاز به رسید انبار
+                </div>
+                <div className="text-[#5C5C57] text-[11px] mt-0.5">
+                  با فعال بودن این گزینه، فاکتور خرید کالاهای نخ (کیلوگرم / کارتن) بدون نیاز به رسید انبار قبلی قابل ثبت مستقیم است. با غیرفعال کردن آن، نخ نیز مشمول رسید انبار خواهد شد.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-2.5 cursor-pointer bg-white p-3 rounded-lg border border-[#E5E5DF]">
+              <input
+                type="checkbox"
+                checked={autoPrintLabelOnScale}
+                onChange={(e) => setAutoPrintLabelOnScale(e.target.checked)}
+                className="mt-0.5 accent-[#0F5C52]"
+              />
+              <div>
+                <div className="font-semibold text-[#171717]">
+                  باز شدن آنی چاپ لیبل بلافاصله پس از توزین روی باسکول
+                </div>
+                <div className="text-[#5C5C57] text-[11px] mt-0.5">
+                  در ایستگاه باسکول و رسید انبار، به محض انتخاب کالا و تایید وزن، لیبل QR صادر و آماده چاپ فوری روی لیبل‌پرینتر می‌شود.
                 </div>
               </div>
             </label>

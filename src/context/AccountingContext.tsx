@@ -25,7 +25,23 @@ import {
   AppNotificationCategory,
   ConsumedBarcodeRecord,
   FinancialYearClosingSummary,
+  FabricPackageType,
+  WarehouseReceipt,
+  WarehouseReceiptItem,
+  WarehouseTransfer,
+  WarehouseTransferItem,
 } from '../types/accounting';
+import {
+  loadLocalWarehouseOps,
+  saveLocalWarehouseOps,
+  fetchServerWarehouseOps,
+  pushServerWarehouseOps,
+} from '../utils/warehouseOpsStorage';
+import {
+  getDefaultFabricPackageType,
+  getProductSecondaryUnit,
+  isYarnProduct,
+} from '../utils/productUnits';
 import {
   dispatchNativeOsNotification,
   playCartableNotificationChime,
@@ -361,7 +377,56 @@ interface AccountingContextType {
   ) => { created: FabricLabel[]; rejected: { qrCode: string; reason: string }[] };
   updateFabricLabel: (id: string, lbl: Partial<FabricLabel>) => { success: boolean; message?: string };
   deleteFabricLabel: (id: string, syncProductStock?: boolean) => boolean;
-  transferFabricLabelsWarehouse: (labelIds: string[], targetWarehouseId: string) => number;
+  transferFabricLabelsWarehouse: (labelIds: string[], targetWarehouseId: string, notes?: string) => number;
+
+  // Warehouse Inbound Receipts (رسید انبار و باسکول) & Inter-Warehouse Transfers (حواله بین انبارها)
+  warehouseReceipts: WarehouseReceipt[];
+  warehouseTransfers: WarehouseTransfer[];
+  createWarehouseReceipt: (input: {
+    warehouseId: string;
+    date?: string;
+    supplierId?: string;
+    supplierName?: string;
+    entryType?: 'purchase' | 'production' | 'opening';
+    notes?: string;
+    operatorName?: string;
+  }) => WarehouseReceipt;
+  addRollToWarehouseReceipt: (
+    receiptId: string,
+    itemInput: {
+      productId: string;
+      packageType: FabricPackageType | 'carton' | 'unit';
+      packageCount?: number;
+      weightKg: number;
+      colorName?: string;
+      colorCode?: string;
+      lotNumber?: string;
+      customQr?: string;
+      notes?: string;
+    }
+  ) => { success: boolean; message?: string; item?: WarehouseReceiptItem; label?: FabricLabel };
+  removeItemFromWarehouseReceipt: (receiptId: string, itemId: string) => boolean;
+  updateWarehouseReceiptMeta: (
+    receiptId: string,
+    updates: Partial<Pick<WarehouseReceipt, 'warehouseId' | 'supplierId' | 'supplierName' | 'date' | 'notes' | 'entryType'>>
+  ) => void;
+  deleteWarehouseReceipt: (receiptId: string) => { success: boolean; message?: string };
+  createWarehouseTransfer: (input: {
+    fromWarehouseId: string;
+    toWarehouseId: string;
+    date?: string;
+    labelIds?: string[];
+    bulkItems?: {
+      productId: string;
+      packageCount: number;
+      quantity: number;
+      packageType?: FabricPackageType | 'carton' | 'unit';
+      colorName?: string;
+    }[];
+    driverName?: string;
+    notes?: string;
+    operatorName?: string;
+  }) => { success: boolean; message?: string; transfer?: WarehouseTransfer };
 
   // Dispatch Orders (حواله خروج کارفرما -> بیجک بدون فی -> اسکن QR انبار -> فاکتور نهایی و ارسال به مشتری)
   dispatchOrders: DispatchOrder[];
@@ -468,73 +533,73 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  // 3. Contacts
+  // 3. Contacts (100% raw startup — zero demo data)
   const [contacts, setContacts] = useState<Contact[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.CONTACTS);
-      return saved ? JSON.parse(saved) : defaultContacts;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultContacts;
+      return [];
     }
   });
 
-  // 4. Banks & Cash
+  // 4. Banks & Cash (100% raw startup — zero demo data)
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.BANKS);
-      return saved ? JSON.parse(saved) : defaultBankAccounts;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultBankAccounts;
+      return [];
     }
   });
 
-  // 5. Product Categories
+  // 5. Product Categories (100% raw startup — zero demo data)
   const [productCategories, setProductCategories] = useState<ProductCategory[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.CATEGORIES);
-      return saved ? JSON.parse(saved) : defaultProductCategories;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultProductCategories;
+      return [];
     }
   });
 
-  // 6. Products
+  // 6. Products (100% raw startup — zero demo data)
   const [products, setProducts] = useState<Product[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
-      return saved ? JSON.parse(saved) : defaultProducts;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultProducts;
+      return [];
     }
   });
 
-  // 7. Invoices
+  // 7. Invoices (100% raw startup — zero demo data)
   const [invoices, setInvoices] = useState<Invoice[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.INVOICES);
-      return saved ? JSON.parse(saved) : defaultInvoices;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultInvoices;
+      return [];
     }
   });
 
-  // 8. Journal Vouchers
+  // 8. Journal Vouchers (100% raw startup — zero demo data)
   const [vouchers, setVouchers] = useState<JournalVoucher[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.VOUCHERS);
-      return saved ? JSON.parse(saved) : defaultJournalVouchers;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultJournalVouchers;
+      return [];
     }
   });
 
-  // 9. Expenses
+  // 9. Expenses (100% raw startup — zero demo data)
   const [expenses, setExpenses] = useState<Expense[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.EXPENSES);
-      return saved ? JSON.parse(saved) : defaultExpenses;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultExpenses;
+      return [];
     }
   });
 
@@ -548,23 +613,23 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  // 11. Cheques (Treasury)
+  // 11. Cheques (Treasury — 100% raw startup, zero demo cheques)
   const [cheques, setCheques] = useState<ChequeRecord[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.CHEQUES);
-      return saved ? JSON.parse(saved) : defaultCheques;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultCheques;
+      return [];
     }
   });
 
-  // 12. Financial Transactions
+  // 12. Financial Transactions (100% raw startup — zero demo data)
   const [financialTransactions, setFinancialTransactions] = useState<FinancialTransaction[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.FIN_TX);
-      return saved ? JSON.parse(saved) : defaultFinancialTransactions;
+      return saved ? JSON.parse(saved) : [];
     } catch {
-      return defaultFinancialTransactions;
+      return [];
     }
   });
 
@@ -622,6 +687,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
+  // 12.7.5 Warehouse Inbound Receipts (Scale) & Inter-Warehouse Transfers
+  const [warehouseReceipts, setWarehouseReceipts] = useState<WarehouseReceipt[]>(
+    () => loadLocalWarehouseOps().receipts
+  );
+  const [warehouseTransfers, setWarehouseTransfers] = useState<WarehouseTransfer[]>(
+    () => loadLocalWarehouseOps().transfers
+  );
+  const warehouseOpsHydratedRef = useRef(false);
+
   // 12.8 Management Payment Approval Cartable
   const [paymentApprovals, setPaymentApprovals] = useState<PaymentApprovalRequest[]>(() => {
     try {
@@ -632,11 +706,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  // 12.9 Cartable Notifications
+  // 12.9 Cartable Notifications (prune orphan cheque_due alerts referencing non-existent cheques)
   const [notifications, setNotifications] = useState<AppNotificationItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS);
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed: AppNotificationItem[] = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      const validIds = new Set(cheques.map((c) => c.id));
+      return parsed.filter((n) => {
+        if (n.category !== 'cheque_due') return true;
+        return Boolean(n.targetEntityId && validIds.has(n.targetEntityId));
+      });
     } catch {
       return [];
     }
@@ -794,6 +875,35 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (e) { console.error('Error saving dispatchOrders', e); }
   }, [dispatchOrders]);
 
+  // Hydrate warehouse receipts & transfers from central server on startup
+  useEffect(() => {
+    let active = true;
+    const hydrate = async () => {
+      const serverOps = await fetchServerWarehouseOps();
+      if (!active) return;
+      warehouseOpsHydratedRef.current = true;
+      if (serverOps && (serverOps.receipts.length > 0 || serverOps.transfers.length > 0)) {
+        setWarehouseReceipts(serverOps.receipts);
+        setWarehouseTransfers(serverOps.transfers);
+        saveLocalWarehouseOps(serverOps);
+      }
+    };
+    void hydrate();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persistWarehouseOps = (nextReceipts: WarehouseReceipt[], nextTransfers: WarehouseTransfer[]) => {
+    const payload = {
+      receipts: nextReceipts,
+      transfers: nextTransfers,
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalWarehouseOps(payload);
+    void pushServerWarehouseOps(payload);
+  };
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.PAYMENT_APPROVALS, JSON.stringify(paymentApprovals));
@@ -937,7 +1047,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (Array.isArray(serverDb.vouchers)) setVouchers(serverDb.vouchers);
     if (Array.isArray(serverDb.expenses)) setExpenses(serverDb.expenses);
     if (Array.isArray(serverDb.financialYears)) setFinancialYears(serverDb.financialYears);
-    if (Array.isArray(serverDb.cheques)) setCheques(serverDb.cheques);
+    if (Array.isArray(serverDb.cheques)) {
+      setCheques(serverDb.cheques);
+      // Prune any orphan/stale cheque_due notifications referencing cheques that do not exist in the real database
+      const validChequeIds = new Set(serverDb.cheques.map((c: any) => c?.id).filter(Boolean));
+      setNotifications((prev) =>
+        prev.filter((n) => {
+          if (n.category !== 'cheque_due') return true;
+          if (!n.targetEntityId) return validChequeIds.size > 0;
+          return validChequeIds.has(n.targetEntityId);
+        })
+      );
+    }
     if (Array.isArray(serverDb.financialTransactions)) setFinancialTransactions(serverDb.financialTransactions);
     if (Array.isArray(serverDb.warehouses)) {
       setWarehouses(
@@ -2455,47 +2576,172 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       ...invData,
       id: newInvoiceId,
       invoiceNumber: newInvoiceNumber,
+      items: invData.items.map((it) => ({ ...it })),
       createdAt: getCurrentShamsiDate(),
     };
 
-    // Update Product stock quantity and weighted average purchase cost
-    // Note: Invoices issued from a Warehouse Dispatch Order (dispatchOrderId) do NOT deduct stock again,
-    // because stock was already deducted accurately upon warehouse QR exit finalization.
-    if (!invData.dispatchOrderId) {
+    const isReceiptLinkedPurchase =
+      createdInvoice.type === 'purchase' && Boolean(createdInvoice.warehouseReceiptId);
+
+    // 1. Update Product stock quantity and weighted average purchase cost.
+    //    - Sum ALL rows matching a productId (supports 1 row = 1 طاقه multi-roll purchases!)
+    //    - Skip stock delta for dispatchOrderId (sales already deducted at warehouse exit)
+    //      and warehouseReceiptId (purchase already added at warehouse receipt/scale entry),
+    //      while STILL updating weighted average buyPrice for receipt-linked purchases.
+    if (!createdInvoice.dispatchOrderId) {
       setProducts((prevProducts) =>
         prevProducts.map((p) => {
-          const item = createdInvoice.items.find((i) => i.productId === p.id);
-          if (!item) return p;
+          const matchedItems = createdInvoice.items.filter((i) => i.productId === p.id);
+          if (matchedItems.length === 0) return p;
+
+          const totalQty = matchedItems.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+          const totalWeightedValue = matchedItems.reduce(
+            (s, it) => s + (Number(it.quantity) || 0) * (Number(it.unitPrice) || 0),
+            0
+          );
+          const avgRowUnitPrice = totalQty > 0 ? Math.round(totalWeightedValue / totalQty) : 0;
 
           let delta = 0;
           let updatedBuyPrice = p.buyPrice;
           if (createdInvoice.type === 'sales') {
-            delta = -item.quantity;
+            delta = -totalQty;
           } else if (createdInvoice.type === 'purchase') {
-            delta = +item.quantity;
-            if (item.unitPrice > 0) {
-              const currentStock = Math.max(0, p.stockQuantity);
-              if (currentStock === 0 || !p.buyPrice || p.buyPrice <= 0) {
-                updatedBuyPrice = item.unitPrice;
+            delta = isReceiptLinkedPurchase ? 0 : +totalQty;
+            if (avgRowUnitPrice > 0) {
+              const baseStock = isReceiptLinkedPurchase
+                ? Math.max(0, p.stockQuantity - totalQty)
+                : Math.max(0, p.stockQuantity);
+              if (baseStock <= 0 || !p.buyPrice || p.buyPrice <= 0) {
+                updatedBuyPrice = avgRowUnitPrice;
               } else {
                 updatedBuyPrice = Math.round(
-                  (currentStock * p.buyPrice + item.quantity * item.unitPrice) /
-                    (currentStock + item.quantity)
+                  (baseStock * p.buyPrice + totalWeightedValue) / (baseStock + totalQty)
                 );
               }
             }
           } else if (createdInvoice.type === 'sales_return') {
-            delta = +item.quantity;
+            delta = +totalQty;
           } else if (createdInvoice.type === 'purchase_return') {
-            delta = -item.quantity;
+            delta = -totalQty;
           }
           return {
             ...p,
             buyPrice: updatedBuyPrice,
-            stockQuantity: Math.max(0, p.stockQuantity + delta),
+            stockQuantity: Number(Math.max(0, p.stockQuantity + delta).toFixed(3)),
           };
         })
       );
+    }
+
+    // 2. Receipt-linked Purchase Invoice: mark receipt invoiced & bind existing scale labels
+    if (isReceiptLinkedPurchase && createdInvoice.warehouseReceiptId) {
+      const targetReceiptId = createdInvoice.warehouseReceiptId;
+      setFabricLabels((prev) =>
+        prev.map((l) =>
+          l.receiptId === targetReceiptId
+            ? {
+                ...l,
+                purchaseInvoiceId: createdInvoice.id,
+                supplierId: createdInvoice.contactId || l.supplierId,
+                supplierName: createdInvoice.contactName || l.supplierName,
+              }
+            : l
+        )
+      );
+      setWarehouseReceipts((prev) => {
+        const next = prev.map((r) =>
+          r.id === targetReceiptId
+            ? {
+                ...r,
+                status: 'invoiced' as const,
+                purchaseInvoiceId: createdInvoice.id,
+                purchaseInvoiceNumber: createdInvoice.invoiceNumber,
+                supplierId: createdInvoice.contactId || r.supplierId,
+                supplierName: createdInvoice.contactName || r.supplierName,
+              }
+            : r
+        );
+        persistWarehouseOps(next, warehouseTransfers);
+        return next;
+      });
+    }
+
+    // 3. Direct Purchase Invoice (NOT from receipt): auto-issue 1 unique QR label per fabric/roll row
+    if (createdInvoice.type === 'purchase' && !createdInvoice.warehouseReceiptId) {
+      const targetWhId = createdInvoice.warehouseId || warehouses[0]?.id || 'wh-main';
+      const targetWhPath = getWarehouseFullPath(targetWhId, warehouses) || 'انبار مرکزی';
+      const labelsToCreate: {
+        rowIndex: number;
+        payload: Omit<FabricLabel, 'id' | 'qrCode' | 'createdAt' | 'status'>;
+      }[] = [];
+
+      createdInvoice.items.forEach((item, rowIndex) => {
+        if (!item.productId || item.quantity <= 0) return;
+        const prod = products.find((p) => p.id === item.productId);
+        // Yarn rows do not need per-roll fabric QR labels unless explicitly marked as roll/compact
+        if (prod && isYarnProduct(prod)) return;
+        if (item.fabricDetails?.rolls && item.fabricDetails.rolls.length > 0) return;
+
+        const pkgType: FabricPackageType =
+          item.fabricDetails?.packageType === 'کامپکت'
+            ? 'compact'
+            : item.fabricDetails?.packageType === 'طاقه'
+            ? 'roll'
+            : getDefaultFabricPackageType(prod);
+        const colorName =
+          item.fabricDetails?.colors && item.fabricDetails.colors.length > 0
+            ? item.fabricDetails.colors[0]
+            : 'خام / بدون رنگ';
+
+        labelsToCreate.push({
+          rowIndex,
+          payload: {
+            productId: item.productId,
+            productCode: item.productCode || prod?.code,
+            productTitle: item.productTitle || prod?.title || 'پارچه',
+            packageType: pkgType,
+            colorName,
+            weightKg: Number(item.quantity) || 0,
+            warehouseId: targetWhId,
+            warehousePath: targetWhPath,
+            entryDate: createdInvoice.date,
+            entryType: 'purchase',
+            purchaseInvoiceId: createdInvoice.id,
+            supplierId: createdInvoice.contactId,
+            supplierName: createdInvoice.contactName,
+            notes: item.description || `فاکتور خرید #${createdInvoice.invoiceNumber}`,
+          },
+        });
+      });
+
+      if (labelsToCreate.length > 0) {
+        // syncProductStock = false because addInvoice above already added item.quantity to stockQuantity!
+        const { created } = addFabricLabelsBatchValidated(
+          labelsToCreate.map((x) => x.payload),
+          false
+        );
+        created.forEach((lbl, idx) => {
+          const rowIdx = labelsToCreate[idx]?.rowIndex;
+          if (rowIdx === undefined) return;
+          const row = createdInvoice.items[rowIdx];
+          if (!row) return;
+          const pkgLabel = lbl.packageType === 'compact' ? 'کامپکت' : 'طاقه';
+          row.fabricDetails = {
+            rollCount: 1,
+            packageType: pkgLabel,
+            colors: [lbl.colorName],
+            rolls: [
+              {
+                qrCode: lbl.qrCode,
+                colorName: lbl.colorName,
+                packageType: lbl.packageType,
+                weightKg: lbl.weightKg,
+                warehousePath: lbl.warehousePath,
+              },
+            ],
+          };
+        });
+      }
     }
 
     // Auto generate voucher if configured
@@ -2563,30 +2809,43 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const updatedInv: Invoice = { ...oldInv, ...invData };
 
-    // Sync product stock quantities (revert old, apply new) and buyPrice on purchase
+    // Sync product stock quantities (revert old, apply new) summing ALL rows per product
+    // Skip stock delta when linked to warehouse dispatch or warehouse receipt (stock managed by warehouse docs)
+    const skipStockSync = Boolean(oldInv.dispatchOrderId || oldInv.warehouseReceiptId);
     setProducts((prevProducts) =>
       prevProducts.map((p) => {
         let stock = p.stockQuantity;
         let updatedBuyPrice = p.buyPrice;
-        const oldItem = oldInv.items.find((i) => i.productId === p.id);
-        if (oldItem) {
-          if (oldInv.type === 'sales') stock += oldItem.quantity;
-          else if (oldInv.type === 'purchase') stock -= oldItem.quantity;
-          else if (oldInv.type === 'sales_return') stock -= oldItem.quantity;
-          else if (oldInv.type === 'purchase_return') stock += oldItem.quantity;
+        const oldRows = oldInv.items.filter((i) => i.productId === p.id);
+        const newRows = updatedInv.items.filter((i) => i.productId === p.id);
+
+        if (!skipStockSync && oldRows.length > 0) {
+          const oldQty = oldRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0);
+          if (oldInv.type === 'sales') stock += oldQty;
+          else if (oldInv.type === 'purchase') stock -= oldQty;
+          else if (oldInv.type === 'sales_return') stock -= oldQty;
+          else if (oldInv.type === 'purchase_return') stock += oldQty;
         }
-        const newItem = updatedInv.items.find((i) => i.productId === p.id);
-        if (newItem) {
-          if (updatedInv.type === 'sales') stock -= newItem.quantity;
-          else if (updatedInv.type === 'purchase') {
-            stock += newItem.quantity;
-            if (newItem.unitPrice > 0) {
-              updatedBuyPrice = newItem.unitPrice;
-            }
-          } else if (updatedInv.type === 'sales_return') stock += newItem.quantity;
-          else if (updatedInv.type === 'purchase_return') stock -= newItem.quantity;
+        if (newRows.length > 0) {
+          const newQty = newRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0);
+          const avgPrice =
+            newQty > 0
+              ? Math.round(
+                  newRows.reduce((s, r) => s + (Number(r.quantity) || 0) * (Number(r.unitPrice) || 0), 0) /
+                    newQty
+                )
+              : 0;
+          if (!skipStockSync) {
+            if (updatedInv.type === 'sales') stock -= newQty;
+            else if (updatedInv.type === 'purchase') stock += newQty;
+            else if (updatedInv.type === 'sales_return') stock += newQty;
+            else if (updatedInv.type === 'purchase_return') stock -= newQty;
+          }
+          if (updatedInv.type === 'purchase' && avgPrice > 0) {
+            updatedBuyPrice = avgPrice;
+          }
         }
-        return { ...p, buyPrice: updatedBuyPrice, stockQuantity: Math.max(0, stock) };
+        return { ...p, buyPrice: updatedBuyPrice, stockQuantity: Number(Math.max(0, stock).toFixed(3)) };
       })
     );
 
@@ -2632,23 +2891,44 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setFabricLabels((prev) =>
         prev.map((l) => (l.finalInvoiceId === inv.id ? { ...l, finalInvoiceId: undefined } : l))
       );
+    } else if (inv.warehouseReceiptId) {
+      // Revert warehouse receipt back to open (goods remain physically in warehouse)
+      setWarehouseReceipts((prev) => {
+        const next = prev.map((r) =>
+          r.id === inv.warehouseReceiptId
+            ? { ...r, status: 'open' as const, purchaseInvoiceId: undefined, purchaseInvoiceNumber: undefined }
+            : r
+        );
+        persistWarehouseOps(next, warehouseTransfers);
+        return next;
+      });
+      setFabricLabels((prev) =>
+        prev.map((l) => (l.purchaseInvoiceId === inv.id ? { ...l, purchaseInvoiceId: undefined } : l))
+      );
     } else {
-      // Revert product quantities
+      // Revert product quantities (sum ALL rows per product)
       setProducts((prev) =>
         prev.map((p) => {
-          const item = inv.items.find((i) => i.productId === p.id);
-          if (!item) return p;
+          const matchedRows = inv.items.filter((i) => i.productId === p.id);
+          if (matchedRows.length === 0) return p;
+          const totalQty = matchedRows.reduce((s, r) => s + (Number(r.quantity) || 0), 0);
           let delta = 0;
-          if (inv.type === 'sales') delta = +item.quantity;
-          else if (inv.type === 'purchase') delta = -item.quantity;
-          else if (inv.type === 'sales_return') delta = -item.quantity;
-          else if (inv.type === 'purchase_return') delta = +item.quantity;
+          if (inv.type === 'sales') delta = +totalQty;
+          else if (inv.type === 'purchase') delta = -totalQty;
+          else if (inv.type === 'sales_return') delta = -totalQty;
+          else if (inv.type === 'purchase_return') delta = +totalQty;
           return {
             ...p,
-            stockQuantity: Math.max(0, p.stockQuantity + delta),
+            stockQuantity: Number(Math.max(0, p.stockQuantity + delta).toFixed(3)),
           };
         })
       );
+      // Remove auto-generated purchase labels that are still in_stock and not attached to a receipt
+      if (inv.type === 'purchase') {
+        setFabricLabels((prev) =>
+          prev.filter((l) => !(l.purchaseInvoiceId === inv.id && !l.receiptId && l.status === 'in_stock'))
+        );
+      }
     }
 
     // Remove connected auto voucher if any
@@ -4892,6 +5172,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setConsumedBarcodes([]);
     setDispatchOrders([]);
     setPaymentApprovals([]);
+    setNotifications([]);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.NOTIFICATIONS);
+    } catch {}
 
     try {
       await fetch(getApiUrl('/api/reset'), {
@@ -5271,22 +5555,451 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return true;
   };
 
-  const transferFabricLabelsWarehouse = (labelIds: string[], targetWarehouseId: string): number => {
-    const targetPath = getWarehouseFullPath(targetWarehouseId, warehouses);
-    const idSet = new Set(labelIds);
-    let movedCount = 0;
-    setFabricLabels((prev) =>
-      prev.map((l) => {
-        if (!idSet.has(l.id) || l.status === 'dispatched') return l;
-        movedCount += 1;
+  const createWarehouseReceipt = (input: {
+    warehouseId: string;
+    date?: string;
+    supplierId?: string;
+    supplierName?: string;
+    entryType?: 'purchase' | 'production' | 'opening';
+    notes?: string;
+    operatorName?: string;
+  }): WarehouseReceipt => {
+    const maxNum =
+      warehouseReceipts.length > 0
+        ? Math.max(...warehouseReceipts.map((r) => r.receiptNumber || 1000))
+        : 1000;
+    const whId = input.warehouseId || warehouses[0]?.id || 'wh-main';
+    const whPath = getWarehouseFullPath(whId, warehouses) || 'انبار مرکزی';
+    const supplier = input.supplierId ? contacts.find((c) => c.id === input.supplierId) : undefined;
+    const nowShamsi = getCurrentShamsiDate();
+
+    const receipt: WarehouseReceipt = {
+      id: `rcp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      receiptNumber: maxNum + 1,
+      date: input.date || nowShamsi,
+      warehouseId: whId,
+      warehousePath: whPath,
+      supplierId: supplier?.id || input.supplierId,
+      supplierName: supplier?.name || input.supplierName || '',
+      entryType: input.entryType || 'purchase',
+      items: [],
+      status: 'open',
+      notes: input.notes?.trim() || undefined,
+      operatorName: input.operatorName,
+      createdAt: nowShamsi,
+    };
+
+    setWarehouseReceipts((prev) => {
+      const next = [receipt, ...prev];
+      persistWarehouseOps(next, warehouseTransfers);
+      return next;
+    });
+
+    void recordUserAuditEvent({
+      actionType: 'create',
+      module: 'warehouses',
+      entityLabel: `ایجاد رسید انبار #${receipt.receiptNumber}`,
+      details: `انبار: ${whPath}${receipt.supplierName ? ` | تامین‌کننده: ${receipt.supplierName}` : ''}`,
+    });
+    return receipt;
+  };
+
+  const addRollToWarehouseReceipt = (
+    receiptId: string,
+    itemInput: {
+      productId: string;
+      packageType: FabricPackageType | 'carton' | 'unit';
+      packageCount?: number;
+      weightKg: number;
+      colorName?: string;
+      colorCode?: string;
+      lotNumber?: string;
+      customQr?: string;
+      notes?: string;
+    }
+  ): { success: boolean; message?: string; item?: WarehouseReceiptItem; label?: FabricLabel } => {
+    const receipt = warehouseReceipts.find((r) => r.id === receiptId);
+    if (!receipt) return { success: false, message: 'رسید انبار مورد نظر یافت نشد.' };
+    if (receipt.status === 'invoiced') {
+      return { success: false, message: 'برای این رسید قبلاً فاکتور خرید صادر شده و قابل افزودن نیست.' };
+    }
+    const product = products.find((p) => p.id === itemInput.productId);
+    if (!product) return { success: false, message: 'کالای انتخاب‌شده یافت نشد.' };
+    const weight = Number(itemInput.weightKg) || 0;
+    if (weight <= 0) return { success: false, message: 'وزن/مقدار معتبر وارد نمایید.' };
+
+    const isRollOrCompact = itemInput.packageType === 'roll' || itemInput.packageType === 'compact';
+    let createdLabel: FabricLabel | undefined;
+
+    if (isRollOrCompact) {
+      const { created, rejected } = addFabricLabelsBatchValidated(
+        [
+          {
+            productId: product.id,
+            productCode: product.code,
+            productTitle: product.title,
+            packageType: itemInput.packageType as FabricPackageType,
+            colorName: (itemInput.colorName || 'سفید').trim(),
+            colorCode: itemInput.colorCode || '#f8fafc',
+            weightKg: weight,
+            lotNumber: itemInput.lotNumber?.trim() || undefined,
+            warehouseId: receipt.warehouseId,
+            warehousePath: receipt.warehousePath,
+            entryDate: receipt.date,
+            entryType: receipt.entryType,
+            receiptId: receipt.id,
+            receiptNumber: receipt.receiptNumber,
+            supplierId: receipt.supplierId,
+            supplierName: receipt.supplierName || undefined,
+            notes: itemInput.notes?.trim() || `رسید انبار #${receipt.receiptNumber}`,
+            qrCode: itemInput.customQr?.trim() || undefined,
+          },
+        ],
+        true
+      );
+      if (created.length === 0) {
         return {
-          ...l,
-          warehouseId: targetWarehouseId,
-          warehousePath: targetPath,
+          success: false,
+          message: rejected[0]?.reason || 'خطا در صدور بارکد QR برای این طاقه.',
         };
-      })
+      }
+      createdLabel = created[0];
+    } else {
+      // Carton/unit non-roll item in receipt (e.g., yarn weighed on scale) — update stock directly
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === product.id
+            ? {
+                ...p,
+                stockQuantity: Number(Math.max(0, p.stockQuantity + weight).toFixed(3)),
+              }
+            : p
+        )
+      );
+    }
+
+    const receiptItem: WarehouseReceiptItem = {
+      id: `rcpi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      productId: product.id,
+      productCode: product.code,
+      productTitle: product.title,
+      unit: product.unit || 'کیلوگرم',
+      secondaryUnit: getProductSecondaryUnit(product),
+      packageType: itemInput.packageType,
+      packageCount: Math.max(1, Number(itemInput.packageCount) || 1),
+      weightKg: weight,
+      colorName: itemInput.colorName?.trim() || undefined,
+      colorCode: itemInput.colorCode,
+      lotNumber: itemInput.lotNumber?.trim() || undefined,
+      labelId: createdLabel?.id,
+      qrCode: createdLabel?.qrCode,
+      weighedAt: new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      notes: itemInput.notes?.trim() || undefined,
+    };
+
+    setWarehouseReceipts((prev) => {
+      const next = prev.map((r) =>
+        r.id === receiptId ? { ...r, items: [receiptItem, ...r.items] } : r
+      );
+      persistWarehouseOps(next, warehouseTransfers);
+      return next;
+    });
+
+    return { success: true, item: receiptItem, label: createdLabel };
+  };
+
+  const removeItemFromWarehouseReceipt = (receiptId: string, itemId: string): boolean => {
+    const receipt = warehouseReceipts.find((r) => r.id === receiptId);
+    if (!receipt || receipt.status === 'invoiced') return false;
+    const targetItem = receipt.items.find((i) => i.id === itemId);
+    if (!targetItem) return false;
+
+    if (targetItem.labelId) {
+      const ok = deleteFabricLabel(targetItem.labelId, true);
+      if (!ok) return false;
+    } else {
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === targetItem.productId
+            ? {
+                ...p,
+                stockQuantity: Number(Math.max(0, p.stockQuantity - (Number(targetItem.weightKg) || 0)).toFixed(3)),
+              }
+            : p
+        )
+      );
+    }
+
+    setWarehouseReceipts((prev) => {
+      const next = prev.map((r) =>
+        r.id === receiptId ? { ...r, items: r.items.filter((i) => i.id !== itemId) } : r
+      );
+      persistWarehouseOps(next, warehouseTransfers);
+      return next;
+    });
+    return true;
+  };
+
+  const updateWarehouseReceiptMeta = (
+    receiptId: string,
+    updates: Partial<Pick<WarehouseReceipt, 'warehouseId' | 'supplierId' | 'supplierName' | 'date' | 'notes' | 'entryType'>>
+  ) => {
+    const receipt = warehouseReceipts.find((r) => r.id === receiptId);
+    if (!receipt) return;
+    const nextWhId = updates.warehouseId || receipt.warehouseId;
+    const nextWhPath = getWarehouseFullPath(nextWhId, warehouses) || receipt.warehousePath;
+
+    setWarehouseReceipts((prev) => {
+      const next = prev.map((r) =>
+        r.id === receiptId
+          ? {
+              ...r,
+              ...updates,
+              warehouseId: nextWhId,
+              warehousePath: nextWhPath,
+            }
+          : r
+      );
+      persistWarehouseOps(next, warehouseTransfers);
+      return next;
+    });
+
+    if (updates.warehouseId && updates.warehouseId !== receipt.warehouseId) {
+      setFabricLabels((prev) =>
+        prev.map((l) =>
+          l.receiptId === receiptId && l.status === 'in_stock'
+            ? { ...l, warehouseId: nextWhId, warehousePath: nextWhPath }
+            : l
+        )
+      );
+    }
+  };
+
+  const deleteWarehouseReceipt = (receiptId: string): { success: boolean; message?: string } => {
+    const receipt = warehouseReceipts.find((r) => r.id === receiptId);
+    if (!receipt) return { success: false, message: 'رسید انبار یافت نشد.' };
+    if (receipt.status === 'invoiced') {
+      return {
+        success: false,
+        message: `برای این رسید فاکتور خرید #${receipt.purchaseInvoiceNumber || ''} صادر شده است. ابتدا فاکتور مرتبط را حذف کنید.`,
+      };
+    }
+
+    // Ensure none of its labels have been reserved or dispatched
+    const labelIds = new Set(receipt.items.map((i) => i.labelId).filter(Boolean) as string[]);
+    const lockedLabel = fabricLabels.find(
+      (l) => labelIds.has(l.id) && (l.status === 'reserved' || l.status === 'dispatched')
     );
-    return movedCount;
+    if (lockedLabel) {
+      return {
+        success: false,
+        message: `بارکد ${lockedLabel.qrCode} در حواله خروج استفاده شده و قابل حذف نیست.`,
+      };
+    }
+
+    // Roll back stock for all items
+    const weightRollback = new Map<string, number>();
+    receipt.items.forEach((it) => {
+      weightRollback.set(it.productId, (weightRollback.get(it.productId) || 0) + (Number(it.weightKg) || 0));
+    });
+    if (labelIds.size > 0) {
+      setFabricLabels((prev) => prev.filter((l) => !labelIds.has(l.id)));
+    }
+    if (weightRollback.size > 0) {
+      setProducts((prev) =>
+        prev.map((p) => {
+          const w = weightRollback.get(p.id);
+          if (!w) return p;
+          return { ...p, stockQuantity: Number(Math.max(0, p.stockQuantity - w).toFixed(3)) };
+        })
+      );
+    }
+
+    setWarehouseReceipts((prev) => {
+      const next = prev.filter((r) => r.id !== receiptId);
+      persistWarehouseOps(next, warehouseTransfers);
+      return next;
+    });
+    return { success: true };
+  };
+
+  const createWarehouseTransfer = (input: {
+    fromWarehouseId: string;
+    toWarehouseId: string;
+    date?: string;
+    labelIds?: string[];
+    bulkItems?: {
+      productId: string;
+      packageCount: number;
+      quantity: number;
+      packageType?: FabricPackageType | 'carton' | 'unit';
+      colorName?: string;
+    }[];
+    driverName?: string;
+    notes?: string;
+    operatorName?: string;
+  }): { success: boolean; message?: string; transfer?: WarehouseTransfer } => {
+    if (!input.fromWarehouseId || !input.toWarehouseId) {
+      return { success: false, message: 'انبار مبدا و انبار مقصد را انتخاب نمایید.' };
+    }
+    if (input.fromWarehouseId === input.toWarehouseId) {
+      return { success: false, message: 'انبار مبدا و انبار مقصد نمی‌توانند یکسان باشند.' };
+    }
+
+    const fromPath = getWarehouseFullPath(input.fromWarehouseId, warehouses) || 'انبار مبدا';
+    const toPath = getWarehouseFullPath(input.toWarehouseId, warehouses) || 'انبار مقصد';
+    const transferDate = input.date || getCurrentShamsiDate();
+    const maxNum =
+      warehouseTransfers.length > 0
+        ? Math.max(...warehouseTransfers.map((t) => t.transferNumber || 3000))
+        : 3000;
+    const transferNumber = maxNum + 1;
+    const transferId = `trf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const transferItems: WarehouseTransferItem[] = [];
+
+    // 1. Roll/Compact QR Labels Transfer
+    const requestedLabelIds = new Set(input.labelIds || []);
+    const movableLabels = fabricLabels.filter(
+      (l) => requestedLabelIds.has(l.id) && l.status === 'in_stock'
+    );
+
+    if (movableLabels.length > 0) {
+      const grouped = new Map<string, FabricLabel[]>();
+      movableLabels.forEach((lbl) => {
+        const key = `${lbl.productId}__${lbl.packageType}__${lbl.colorName}`;
+        const arr = grouped.get(key) || [];
+        arr.push(lbl);
+        grouped.set(key, arr);
+      });
+
+      grouped.forEach((group, idxKey) => {
+        const first = group[0];
+        const prod = products.find((p) => p.id === first.productId);
+        const totalKg = Number(group.reduce((s, l) => s + (Number(l.weightKg) || 0), 0).toFixed(3));
+        transferItems.push({
+          id: `trfi-lbl-${Date.now()}-${idxKey}`,
+          productId: first.productId,
+          productCode: first.productCode || prod?.code,
+          productTitle: first.productTitle || prod?.title || 'پارچه',
+          unit: prod?.unit || 'کیلوگرم',
+          secondaryUnit: first.packageType === 'compact' ? 'کامپکت' : 'طاقه',
+          packageType: first.packageType,
+          packageCount: group.length,
+          quantity: totalKg,
+          colorName: first.colorName,
+          labelIds: group.map((l) => l.id),
+          qrCodes: group.map((l) => l.qrCode),
+        });
+      });
+
+      const movableIdSet = new Set(movableLabels.map((l) => l.id));
+      setFabricLabels((prev) =>
+        prev.map((l) => {
+          if (!movableIdSet.has(l.id)) return l;
+          const prevWhPath = l.warehousePath || getWarehouseFullPath(l.warehouseId, warehouses) || fromPath;
+          const histEntry = {
+            id: transferId,
+            transferNumber,
+            date: transferDate,
+            fromWarehouseId: l.warehouseId,
+            fromWarehousePath: prevWhPath,
+            toWarehouseId: input.toWarehouseId,
+            toWarehousePath: toPath,
+            notes: input.notes?.trim() || undefined,
+          };
+          return {
+            ...l,
+            warehouseId: input.toWarehouseId,
+            warehousePath: toPath,
+            transferHistory: [...(l.transferHistory || []), histEntry],
+          };
+        })
+      );
+    }
+
+    // 2. Bulk / Non-Roll Items Transfer (e.g. Yarn cartons/kg)
+    (input.bulkItems || []).forEach((b, idx) => {
+      const prod = products.find((p) => p.id === b.productId);
+      const qty = Number(b.quantity) || 0;
+      if (!prod || qty <= 0) return;
+      transferItems.push({
+        id: `trfi-blk-${Date.now()}-${idx}`,
+        productId: prod.id,
+        productCode: prod.code,
+        productTitle: prod.title,
+        unit: prod.unit || 'کیلوگرم',
+        secondaryUnit: getProductSecondaryUnit(prod),
+        packageType: b.packageType || (isYarnProduct(prod) ? 'carton' : 'unit'),
+        packageCount: Math.max(0, Number(b.packageCount) || 0),
+        quantity: Number(qty.toFixed(3)),
+        colorName: b.colorName?.trim() || undefined,
+      });
+    });
+
+    if (transferItems.length === 0) {
+      return { success: false, message: 'حداقل یک طاقه/لیبل یا قلم کالا برای انتقال بین انبار انتخاب نمایید.' };
+    }
+
+    const transferDoc: WarehouseTransfer = {
+      id: transferId,
+      transferNumber,
+      date: transferDate,
+      fromWarehouseId: input.fromWarehouseId,
+      fromWarehousePath: fromPath,
+      toWarehouseId: input.toWarehouseId,
+      toWarehousePath: toPath,
+      items: transferItems,
+      driverName: input.driverName?.trim() || undefined,
+      notes: input.notes?.trim() || undefined,
+      operatorName: input.operatorName,
+      createdAt: getCurrentShamsiDate(),
+    };
+
+    setWarehouseTransfers((prev) => {
+      const next = [transferDoc, ...prev];
+      persistWarehouseOps(warehouseReceipts, next);
+      return next;
+    });
+
+    void recordUserAuditEvent({
+      actionType: 'create',
+      module: 'warehouses',
+      entityLabel: `حواله انتقال بین انبار #${transferDoc.transferNumber}`,
+      details: `از ${fromPath} به ${toPath} (${transferItems.length} ردیف)`,
+    });
+
+    return { success: true, transfer: transferDoc };
+  };
+
+  const transferFabricLabelsWarehouse = (
+    labelIds: string[],
+    targetWarehouseId: string,
+    notes?: string
+  ): number => {
+    const idSet = new Set(labelIds);
+    const eligible = fabricLabels.filter(
+      (l) => idSet.has(l.id) && l.status === 'in_stock' && l.warehouseId !== targetWarehouseId
+    );
+    if (eligible.length === 0) return 0;
+
+    // Group by source warehouse so each source -> destination gets a clean auditable transfer slip
+    const bySource = new Map<string, string[]>();
+    eligible.forEach((l) => {
+      const arr = bySource.get(l.warehouseId) || [];
+      arr.push(l.id);
+      bySource.set(l.warehouseId, arr);
+    });
+
+    bySource.forEach((ids, fromWhId) => {
+      createWarehouseTransfer({
+        fromWarehouseId: fromWhId,
+        toWarehouseId: targetWarehouseId,
+        labelIds: ids,
+        notes: notes || 'انتقال گروهی طاقه/کامپکت بین انبارها',
+      });
+    });
+    return eligible.length;
   };
 
   const createDispatchOrder = async (input: {
@@ -6157,6 +6870,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         updateFabricLabel,
         deleteFabricLabel,
         transferFabricLabelsWarehouse,
+        warehouseReceipts,
+        warehouseTransfers,
+        createWarehouseReceipt,
+        addRollToWarehouseReceipt,
+        removeItemFromWarehouseReceipt,
+        updateWarehouseReceiptMeta,
+        deleteWarehouseReceipt,
+        createWarehouseTransfer,
         dispatchOrders,
         createDispatchOrder,
         updateDispatchOrder,

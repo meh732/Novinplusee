@@ -8,6 +8,7 @@ import {
   numberToWordsPersian,
 } from '../../utils/dateUtils';
 import { X, AlertCircle, ArrowLeftRight } from 'lucide-react';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 
 interface ExpenseModalProps {
   expenseToEdit?: Expense | null;
@@ -132,11 +133,9 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({ expenseToEdit, onClo
               </div>
               <div>
                 <label className="ledger-label">تاریخ هزینه</label>
-                <input
-                  type="text"
-                  dir="ltr"
+                <ShamsiDateInput
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={setDate}
                   className="ledger-input font-mono text-center tabular-nums"
                   required
                 />

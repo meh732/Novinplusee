@@ -37,6 +37,8 @@ import {
   MessageSquare,
   Calculator,
   Keyboard,
+  ChevronRight,
+  ChevronLeft,
 } from 'lucide-react';
 import { getCurrentShamsiDate, toPersianDigits } from '../../utils/dateUtils';
 import type { ElectronServerStatus } from '../../vite-env';
@@ -61,6 +63,8 @@ interface HeaderProps {
   onOpenCalculator?: () => void;
   onOpenShortcuts?: () => void;
   onOpenCommandPalette?: () => void;
+  onGoBackMenu?: () => void;
+  onGoForwardMenu?: () => void;
   onSearchChange: (query: string) => void;
   onToggleMobileMenu?: () => void;
   onNavigate?: (tab: NavTab) => void;
@@ -79,6 +83,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCalculator,
   onOpenShortcuts,
   onOpenCommandPalette,
+  onGoBackMenu,
+  onGoForwardMenu,
   onSearchChange,
   onToggleMobileMenu,
   onNavigate,
@@ -212,6 +218,28 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           <div className="min-w-0 flex items-center gap-1.5">
+            {(onGoBackMenu || onGoForwardMenu) && (
+              <div className="flex items-center gap-0.5 shrink-0" aria-label="جابه‌جایی بین منوها">
+                <button
+                  type="button"
+                  onClick={onGoBackMenu}
+                  aria-label="منوی قبلی"
+                  title="منوی قبلی (Alt + →)"
+                  className="h-6.5 w-6.5 rounded-md flex items-center justify-center text-[#5C5C57] hover:text-[#0F5C52] hover:bg-[#ECF5F3] transition"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onGoForwardMenu}
+                  aria-label="منوی بعدی"
+                  title="منوی بعدی (Alt + ←)"
+                  className="h-6.5 w-6.5 rounded-md flex items-center justify-center text-[#5C5C57] hover:text-[#0F5C52] hover:bg-[#ECF5F3] transition"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <h1 className="font-bold text-[#171717] text-xs sm:text-[13px] truncate max-w-[140px] sm:max-w-[210px]">
               {settings.companyName || 'حسابداری مَه'}
             </h1>

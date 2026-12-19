@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Calculator, X, Delete, Copy, Check, CornerDownLeft, RotateCcw } from 'lucide-react';
+import { Calculator, X, Delete, Copy, Check, CornerDownLeft, RotateCcw, GripHorizontal } from 'lucide-react';
 import {
   evaluateSafeArithmetic,
   normalizeToEnglishDigits,
@@ -9,6 +9,7 @@ import { toPersianDigits } from '../../utils/dateUtils';
 
 interface NumpadCalculatorModalProps {
   isOpen: boolean;
+  focusSignal?: number;
   onClose: () => void;
   targetInputRef: React.MutableRefObject<HTMLInputElement | HTMLTextAreaElement | null>;
   currency?: string;
@@ -34,6 +35,7 @@ function formatExprForDisplay(expr: string): string {
 
 export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
   isOpen,
+  focusSignal = 0,
   onClose,
   targetInputRef,
   currency = 'تومان',
@@ -43,6 +45,14 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [history, setHistory] = useState<CalcHistoryEntry[]>([]);
   const [copied, setCopied] = useState(false);
+
+  // Explicit click-to-focus state: keyboard & Numpad ONLY control the calculator when active!
+  // Clicking anywhere in a voucher/invoice immediately releases keyboard capture while keeping calculator visible.
+  const [isCalcActive, setIsCalcActive] = useState(false);
+
+  // Optional desktop drag offset so accountant can place calculator anywhere over forms
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragStateRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const livePreview = expression ? evaluateSafeArithmetic(expression) : null;
@@ -54,6 +64,74 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
       !targetInputRef.current.disabled &&
       !targetInputRef.current.readOnly
   );
+
+  const activateCalculator = useCallback(() => {
+    setIsCalcActive(true);
+    containerRef.current?.focus();
+  }, []);
+
+  // Auto-activate when opened or when Alt+Numpad* requests focus
+  useEffect(() => {
+    if (!isOpen) {
+      setIsCalcActive(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsCalcActive(true);
+      containerRef.current?.focus();
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, focusSignal]);
+
+  // Deactivate immediately whenever user clicks or focuses outside the calculator!
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handlePointerDownOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (containerRef.current && target && !containerRef.current.contains(target)) {
+        setIsCalcActive(false);
+      }
+    };
+
+    const handleFocusInOutside = (e: FocusEvent) => {
+      const target = e.target as Node | null;
+      if (containerRef.current && target && !containerRef.current.contains(target)) {
+        setIsCalcActive(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDownOutside, true);
+    document.addEventListener('touchstart', handlePointerDownOutside, true);
+    document.addEventListener('focusin', handleFocusInOutside, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDownOutside, true);
+      document.removeEventListener('touchstart', handlePointerDownOutside, true);
+      document.removeEventListener('focusin', handleFocusInOutside, true);
+    };
+  }, [isOpen]);
+
+  // Desktop drag handler on header
+  useEffect(() => {
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!dragStateRef.current) return;
+      const dx = e.clientX - dragStateRef.current.startX;
+      const dy = e.clientY - dragStateRef.current.startY;
+      setDragOffset({
+        x: dragStateRef.current.origX + dx,
+        y: dragStateRef.current.origY + dy,
+      });
+    };
+    const handleMouseUp = () => {
+      dragStateRef.current = null;
+    };
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, []);
 
   const handleClear = useCallback(() => {
     setExpression('');
@@ -129,8 +207,12 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
     if (target && document.body.contains(target) && !target.disabled && !target.readOnly) {
       const numericString = String(Math.round(val * 10000) / 10000);
       setNativeInputValue(target, numericString);
+      setIsCalcActive(false);
       target.focus();
-      onClose();
+      // On small screens close so it doesn't cover the form; on desktop keep passively open for next calc
+      if (window.innerWidth < 640) {
+        onClose();
+      }
     } else {
       navigator.clipboard?.writeText(String(Math.round(val * 10000) / 10000)).catch(() => {});
       setCopied(true);
@@ -145,14 +227,21 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
     setTimeout(() => setCopied(false), 1500);
   }, [activeValue]);
 
-  // Keyboard & Numpad capture while Calculator is open
+  // Keyboard & Numpad capture ONLY when Calculator is actively focused!
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !isCalcActive) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey || e.metaKey) return;
 
-      // Shift+Enter or Ctrl+Enter inserts result directly into the active accounting field
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+
+      // Shift+Enter or Ctrl+Enter inserts result directly into the last focused accounting field
       if ((e.code === 'Enter' || e.code === 'NumpadEnter') && (e.shiftKey || e.ctrlKey)) {
         e.preventDefault();
         e.stopPropagation();
@@ -214,7 +303,6 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
         return;
       }
 
-      // Digits from Numpad (respecting NumLock) or top row (including Persian digits ۰-۹)
       const normalizedKey = normalizeToEnglishDigits(e.key);
       if (/^[0-9]$/.test(normalizedKey)) {
         e.preventDefault();
@@ -225,7 +313,16 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, appendToken, handleBackspace, handleClear, handleEvaluate, handleInsertIntoActiveInput]);
+  }, [
+    isOpen,
+    isCalcActive,
+    onClose,
+    appendToken,
+    handleBackspace,
+    handleClear,
+    handleEvaluate,
+    handleInsertIntoActiveInput,
+  ]);
 
   if (!isOpen) return null;
 
@@ -235,37 +332,84 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
   return (
     <div
       data-kb-utility="true"
-      data-kb-modal="true"
-      className="fixed inset-0 sm:inset-auto sm:bottom-10 sm:left-4 z-[70] flex items-end sm:items-center justify-center bg-neutral-950/35 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none pointer-events-auto"
+      data-kb-calculator="true"
+      className="fixed inset-0 sm:inset-auto sm:bottom-10 sm:left-4 z-[70] flex items-end sm:block bg-neutral-950/35 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none sm:pointer-events-none"
     >
       {/* Mobile backdrop tap-to-close */}
       <div onClick={onClose} className="sm:hidden absolute inset-0" />
 
       <div
         ref={containerRef}
+        tabIndex={0}
         dir="rtl"
-        className="relative z-10 w-full sm:w-[320px] bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#D8D8D0] overflow-hidden pb-safe sm:pb-0"
+        onMouseDown={activateCalculator}
+        onFocus={() => setIsCalcActive(true)}
+        style={
+          dragOffset.x !== 0 || dragOffset.y !== 0
+            ? { transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }
+            : undefined
+        }
+        className={`relative z-10 w-full sm:w-[320px] bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden pb-safe sm:pb-0 outline-none pointer-events-auto transition-[border-color,box-shadow,opacity] ${
+          isCalcActive
+            ? 'border-2 border-[#0F5C52] ring-4 ring-[#0F5C52]/15 opacity-100'
+            : 'border border-[#D8D8D0] opacity-92 hover:opacity-100'
+        }`}
       >
-        {/* Header */}
-        <div className="px-4 py-2.5 bg-[#171717] text-white flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Calculator className="w-4 h-4 text-[#5EEAD4]" />
-            <div>
-              <div className="text-xs font-bold leading-tight">ماشین‌حساب حسابداری</div>
-              <div className="text-[10px] text-neutral-400 hidden sm:block">
-                بخش اعداد کیبورد فعال · Alt+* بستن
+        {/* Header (Draggable on Desktop) */}
+        <div
+          onMouseDown={(e) => {
+            activateCalculator();
+            if (window.innerWidth >= 640 && !(e.target as HTMLElement).closest('button')) {
+              dragStateRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                origX: dragOffset.x,
+                origY: dragOffset.y,
+              };
+            }
+          }}
+          className={`px-3.5 py-2.5 text-white flex items-center justify-between transition-colors sm:cursor-move select-none ${
+            isCalcActive ? 'bg-[#0F5C52]' : 'bg-[#3A3A36]'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Calculator className="w-4 h-4 text-[#99F6E4] shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-bold leading-tight flex items-center gap-1.5">
+                <span>ماشین‌حساب</span>
+                <span
+                  className={`text-[9.5px] px-1.5 py-0.5 rounded font-medium ${
+                    isCalcActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-black/25 text-neutral-300'
+                  }`}
+                >
+                  {isCalcActive ? 'کیبورد فعال' : 'کلیک برای تایپ'}
+                </span>
+              </div>
+              <div className="text-[10px] text-white/75 hidden sm:block truncate">
+                {isCalcActive
+                  ? 'با کلیک روی فرم سند، کیبورد آزاد می‌شود'
+                  : 'الان کیبورد روی فرم فعال است (قابل جابه‌جایی)'}
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            data-kb-close="true"
-            onClick={onClose}
-            aria-label="بستن ماشین‌حساب"
-            className="p-1.5 rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <GripHorizontal className="w-3.5 h-3.5 text-white/50 hidden sm:block" />
+            <button
+              type="button"
+              data-kb-close="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              aria-label="بستن ماشین‌حساب"
+              className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/15 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Display Screen */}
@@ -295,7 +439,7 @@ export const NumpadCalculatorModal: React.FC<NumpadCalculatorModalProps> = ({
 
         {/* Mini Tape History */}
         {history.length > 0 && (
-          <div className="px-3 py-1.5 bg-white border-b border-[#EFEFEA] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="px-3 py-1.5 bg-white border-b border-[#EFEFEA] flex items-center gap-1.5 overflow-x-auto scrollbar-none">
             <RotateCcw className="w-3 h-3 text-[#8A8A82] shrink-0" />
             {history.map((item, idx) => (
               <button

@@ -7,6 +7,7 @@ import {
   numberToWordsPersian,
 } from '../../utils/dateUtils';
 import { X, AlertCircle, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 
 interface ReceiptPaymentModalProps {
   type: 'receipt' | 'payment';
@@ -181,12 +182,11 @@ export const ReceiptPaymentModal: React.FC<ReceiptPaymentModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <label className="ledger-label">تاریخ (شمسی)</label>
-                <input
-                  type="text"
+                <ShamsiDateInput
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  placeholder="1404/01/15"
-                  className="ledger-input font-mono"
+                  onChange={setDate}
+                  placeholder="1405/01/15"
+                  className="ledger-input font-mono text-center tabular-nums"
                   required
                 />
               </div>

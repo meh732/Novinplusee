@@ -10,6 +10,7 @@ import {
 } from '../../utils/dateUtils';
 import { X, Plus, Trash2, FileSpreadsheet, CheckCircle2, AlertCircle } from 'lucide-react';
 import { SearchableAccountSelect } from '../common/SearchableAccountSelect';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 
 interface VoucherModalProps {
   voucherToEdit?: JournalVoucher | null;
@@ -17,7 +18,7 @@ interface VoucherModalProps {
 }
 
 export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClose }) => {
-  const { chartOfAccounts, vouchers, addVoucher, updateVoucher, settings } = useAccounting();
+  const { chartOfAccounts, bankAccounts, vouchers, addVoucher, updateVoucher, settings } = useAccounting();
 
   const [voucherNumber, setVoucherNumber] = useState<number>(() => {
     if (voucherToEdit) return voucherToEdit.voucherNumber;
@@ -156,13 +157,14 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
     });
   };
 
-  const handleAccountSelect = (index: number, code: string, title: string) => {
+  const handleAccountSelect = (index: number, code: string, title: string, suggestedTafsili?: string) => {
     setItems((prev) => {
       const next = [...prev];
       next[index] = {
         ...next[index],
         accountCode: code,
         accountTitle: title,
+        ...(suggestedTafsili ? { tafsiliTitle: suggestedTafsili } : {}),
       };
       return next;
     });
@@ -318,7 +320,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    focusElement('voucher-header-date');
+                    if (!e.shiftKey) focusElement('voucher-header-date');
                   }
                 }}
                 className="ledger-input py-1.5 text-xs font-mono font-bold text-left"
@@ -327,20 +329,18 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
             </div>
             <div>
               <label className="ledger-label">تاریخ سند (شمسی)</label>
-              <input
-                type="text"
+              <ShamsiDateInput
                 id="voucher-header-date"
                 value={date}
-                onFocus={handleInputFocus}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={setDate}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    focusElement('voucher-header-status');
+                    focusElement(e.shiftKey ? 'voucher-header-number' : 'voucher-header-status');
                   }
                 }}
-                placeholder="1403/05/20"
-                className="ledger-input py-1.5 text-xs font-mono text-center"
+                placeholder="1405/01/01"
+                className="ledger-input py-1.5 text-xs font-mono text-center tabular-nums"
                 required
               />
             </div>
@@ -353,7 +353,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    focusElement('voucher-header-desc');
+                    focusElement(e.shiftKey ? 'voucher-header-date' : 'voucher-header-desc');
                   }
                 }}
                 className="ledger-input py-1.5 text-xs"
@@ -373,7 +373,7 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    focusElement('voucher-row-0-account');
+                    focusElement(e.shiftKey ? 'voucher-header-status' : 'voucher-row-0-account');
                   }
                 }}
                 placeholder="شرح کلی علت صدور سند..."
@@ -427,16 +427,18 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                         <SearchableAccountSelect
                           id={`voucher-row-${idx}-account`}
                           accounts={chartOfAccounts}
+                          bankAccounts={bankAccounts}
                           selectedCode={row.accountCode}
-                          onChange={(code, acc) => handleAccountSelect(idx, code, acc?.title || '')}
+                          onChange={(code, acc, suggestedTafsili) =>
+                            handleAccountSelect(idx, code, acc?.title || '', suggestedTafsili)
+                          }
                           onEnterNext={() => focusElement(`voucher-row-${idx}-tafsili`)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              focusElement(`voucher-row-${idx}-tafsili`);
-                            }
-                          }}
-                          placeholder="جستجو یا انتخاب سرفصل..."
+                          onShiftEnterPrev={() =>
+                            focusElement(
+                              idx === 0 ? 'voucher-header-desc' : `voucher-row-${idx - 1}-credit`
+                            )
+                          }
+                          placeholder="اول اسم را تایپ کنید (مثلاً بانک، ملت، صندوق)..."
                         />
                       </td>
                       <td className="py-2 px-3">
@@ -450,7 +452,9 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
-                              focusElement(`voucher-row-${idx}-desc`);
+                              focusElement(
+                                e.shiftKey ? `voucher-row-${idx}-account` : `voucher-row-${idx}-desc`
+                              );
                             }
                           }}
                           className="w-full bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs focus:bg-white outline-hidden focus:border-emerald-500"
@@ -467,7 +471,9 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
-                              focusElement(`voucher-row-${idx}-debit`);
+                              focusElement(
+                                e.shiftKey ? `voucher-row-${idx}-tafsili` : `voucher-row-${idx}-debit`
+                              );
                             }
                           }}
                           className="w-full bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs focus:bg-white outline-hidden focus:border-emerald-500"
@@ -490,7 +496,9 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
-                              if (row.debit > 0) {
+                              if (e.shiftKey) {
+                                focusElement(`voucher-row-${idx}-desc`);
+                              } else if (row.debit > 0) {
                                 // Debit filled, row finished -> create or move to next row
                                 handleRowCompletion(idx);
                               } else {
@@ -519,8 +527,12 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
-                              // Credit entered -> row finished -> create or move to next row
-                              handleRowCompletion(idx);
+                              if (e.shiftKey) {
+                                focusElement(`voucher-row-${idx}-debit`);
+                              } else {
+                                // Credit entered -> row finished -> create or move to next row
+                                handleRowCompletion(idx);
+                              }
                             }
                           }}
                           className="w-full font-mono font-bold text-left bg-slate-50 border border-slate-200 rounded-md px-2 py-1 text-xs focus:bg-white outline-hidden text-emerald-700 focus:border-emerald-500"

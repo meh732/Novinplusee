@@ -3,7 +3,7 @@ import { AccountingProvider, useAccounting } from './context/AccountingContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { testConnection } from './lib/firebase';
 import { Header } from './components/layout/Header';
-import { Sidebar, NavTab, navTabToSectionKey } from './components/layout/Sidebar';
+import { Sidebar, NavTab, navTabToSectionKey, SIDEBAR_NAV_ORDER } from './components/layout/Sidebar';
 import { StatusBar } from './components/layout/StatusBar';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { InvoicesView } from './components/invoices/InvoicesView';
@@ -17,6 +17,7 @@ import { ExpensesView } from './components/expenses/ExpensesView';
 import { FinancialOperationsView } from './components/finance/FinancialOperationsView';
 import { ChequeWorkbenchView } from './components/finance/ChequeWorkbenchView';
 import { FinancialReportsView } from './components/reports/FinancialReportsView';
+import { WeavingManagementView } from './components/weaving/WeavingManagementView';
 import { SettingsView } from './components/settings/SettingsView';
 import { UsersAndAuditView } from './components/users/UsersAndAuditView';
 import { ChatView } from './components/chat/ChatView';
@@ -64,6 +65,7 @@ import {
   Check,
   X,
   MessageSquare,
+  Layers,
 } from 'lucide-react';
 
 const VALID_TABS: NavTab[] = [
@@ -79,6 +81,7 @@ const VALID_TABS: NavTab[] = [
   'warehouses',
   'expenses',
   'reports',
+  'weaving',
   'chat',
   'users_audit',
   'settings',
@@ -103,6 +106,7 @@ const MOBILE_NAV_META: Record<
   products: { label: 'کالاها', shortDesc: 'موجودی و لیست کالا', icon: Package },
   accounts: { label: 'کدینگ', shortDesc: 'سرفصل‌های حسابداری', icon: Network },
   reports: { label: 'گزارش‌ها', shortDesc: 'تراز، سود و زیان، بدهکاران', icon: BarChart3 },
+  weaving: { label: 'نخ و بافندگی', shortDesc: 'مانده نخ بافندگان و ضایعات', icon: Layers },
   chat: { label: 'گفتگو', shortDesc: 'پی وی، گروه و ارسال گزارش', icon: MessageSquare },
   users_audit: { label: 'کاربران', shortDesc: 'دسترسی‌ها و گزارش عملکرد', icon: ShieldCheck },
   settings: { label: 'تنظیمات', shortDesc: 'شرکت و سال مالی', icon: Settings },
@@ -173,13 +177,69 @@ const AccountingApp: React.FC = () => {
   );
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [isCalculatorOpen, setIsCalculatorOpen] = useState(false);
+  const [calculatorFocusSignal, setCalculatorFocusSignal] = useState(0);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  // Navigation history for Back / Forward menu switching
+  const [tabHistoryState, setTabHistoryState] = useState<{ stack: NavTab[]; index: number }>(() => ({
+    stack: [activeTab],
+    index: 0,
+  }));
+
+  const navigateToTab = (nextTab: NavTab) => {
+    setActiveTab(nextTab);
+    setTabHistoryState((prev) => {
+      if (prev.stack[prev.index] === nextTab) return prev;
+      const sliced = prev.stack.slice(0, prev.index + 1);
+      const nextStack = [...sliced, nextTab].slice(-40);
+      return { stack: nextStack, index: nextStack.length - 1 };
+    });
+  };
+
+  const allowedOrderedTabs = SIDEBAR_NAV_ORDER.filter(
+    (t) => t === 'chat' || canAccessSection(navTabToSectionKey(t))
+  );
+
+  const stepSidebarMenu = (delta: -1 | 1) => {
+    if (allowedOrderedTabs.length === 0) return;
+    const idx = allowedOrderedTabs.indexOf(activeTab);
+    const nextIdx =
+      idx === -1
+        ? 0
+        : (idx + delta + allowedOrderedTabs.length) % allowedOrderedTabs.length;
+    navigateToTab(allowedOrderedTabs[nextIdx]);
+  };
+
+  const goBackMenu = () => {
+    if (tabHistoryState.index > 0) {
+      const nextIndex = tabHistoryState.index - 1;
+      const targetTab = tabHistoryState.stack[nextIndex];
+      setTabHistoryState((prev) => ({ ...prev, index: nextIndex }));
+      setActiveTab(targetTab);
+    } else {
+      stepSidebarMenu(-1);
+    }
+  };
+
+  const goForwardMenu = () => {
+    if (tabHistoryState.index < tabHistoryState.stack.length - 1) {
+      const nextIndex = tabHistoryState.index + 1;
+      const targetTab = tabHistoryState.stack[nextIndex];
+      setTabHistoryState((prev) => ({ ...prev, index: nextIndex }));
+      setActiveTab(targetTab);
+    } else {
+      stepSidebarMenu(1);
+    }
+  };
 
   const { lastFocusedInputRef } = useGlobalKeyboardSystem({
     enabled: !isAuthLoading && !requiresLogin,
     canAccessSection,
     canCreate: hasPermission('canCreate'),
-    onNavigate: setActiveTab,
+    onNavigate: navigateToTab,
+    onGoBackMenu: goBackMenu,
+    onGoForwardMenu: goForwardMenu,
+    onStepMenu: stepSidebarMenu,
     onOpenInvoice: () => setIsInvoiceModalOpen(true),
     onOpenVoucher: () => setIsVoucherModalOpen(true),
     onOpenReceipt: () => setQuickFinanceModalType('receipt'),
@@ -189,6 +249,7 @@ const AccountingApp: React.FC = () => {
     setIsShortcutsOpen: setIsShortcutsModalOpen,
     isCalculatorOpen,
     setIsCalculatorOpen,
+    onFocusCalculator: () => setCalculatorFocusSignal((c) => c + 1),
     isCommandPaletteOpen,
     setIsCommandPaletteOpen,
   });
@@ -336,15 +397,23 @@ const AccountingApp: React.FC = () => {
 
       <Header
         activeTab={activeTab}
-        onNavigate={setActiveTab}
+        onNavigate={navigateToTab}
+        onGoBackMenu={goBackMenu}
+        onGoForwardMenu={goForwardMenu}
         onOpenQuickInvoice={() => setIsInvoiceModalOpen(true)}
         onOpenQuickVoucher={() => setIsVoucherModalOpen(true)}
-        onOpenQuickContact={() => setActiveTab('contacts')}
+        onOpenQuickContact={() => navigateToTab('contacts')}
         onOpenQuickExpense={() => setIsExpenseModalOpen(true)}
         onOpenQuickPayment={() => setQuickFinanceModalType('payment')}
         onOpenQuickReceipt={() => setQuickFinanceModalType('receipt')}
         onOpenBackupManager={() => setIsBackupModalOpen(true)}
-        onOpenCalculator={() => setIsCalculatorOpen((prev) => !prev)}
+        onOpenCalculator={() => {
+          if (isCalculatorOpen) {
+            setCalculatorFocusSignal((c) => c + 1);
+          } else {
+            setIsCalculatorOpen(true);
+          }
+        }}
         onOpenShortcuts={() => setIsShortcutsModalOpen((prev) => !prev)}
         onOpenCommandPalette={() => setIsCommandPaletteOpen((prev) => !prev)}
         onToggleMobileMenu={() => setIsMobileDrawerOpen(true)}
@@ -355,7 +424,7 @@ const AccountingApp: React.FC = () => {
       <div className="flex flex-1 overflow-hidden relative">
         <Sidebar
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={navigateToTab}
           invoicesCount={invoices.length}
           vouchersCount={vouchers.length}
           contactsCount={contacts.length}
@@ -397,6 +466,7 @@ const AccountingApp: React.FC = () => {
             {activeTab === 'warehouses' && <WarehousesAndDispatchHub />}
             {activeTab === 'expenses' && <ExpensesView />}
             {activeTab === 'reports' && <FinancialReportsView />}
+            {activeTab === 'weaving' && <WeavingManagementView />}
             {activeTab === 'chat' && <ChatView onUnreadCountChange={setChatUnreadCount} />}
             {activeTab === 'users_audit' && <UsersAndAuditView />}
             {activeTab === 'settings' && <SettingsView />}
@@ -774,6 +844,7 @@ const AccountingApp: React.FC = () => {
       {/* Enterprise Keyboard & Numpad Utilities */}
       <NumpadCalculatorModal
         isOpen={isCalculatorOpen}
+        focusSignal={calculatorFocusSignal}
         onClose={() => setIsCalculatorOpen(false)}
         targetInputRef={lastFocusedInputRef}
         currency={settings.currency}
@@ -785,7 +856,7 @@ const AccountingApp: React.FC = () => {
         canAccessSection={canAccessSection}
         canCreate={hasPermission('canCreate')}
         canManageBackup={hasPermission('canManageBackupAndYearEnd')}
-        onNavigate={setActiveTab}
+        onNavigate={navigateToTab}
         onOpenInvoice={() => setIsInvoiceModalOpen(true)}
         onOpenVoucher={() => setIsVoucherModalOpen(true)}
         onOpenReceipt={() => setQuickFinanceModalType('receipt')}

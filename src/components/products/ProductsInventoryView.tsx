@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
-import { Product } from '../../types/accounting';
+import { Product, ProductKind } from '../../types/accounting';
 import {
   formatCurrency,
   getCurrentShamsiDate,
@@ -8,9 +8,21 @@ import {
   formatNumberWithCommas,
   numberToWordsPersian,
 } from '../../utils/dateUtils';
+import {
+  FABRIC_SECONDARY_UNITS,
+  GENERAL_SECONDARY_UNITS,
+  GENERAL_SELECTABLE_UNITS,
+  YARN_PRIMARY_UNIT,
+  YARN_SECONDARY_UNIT,
+  getProductDisplayUnit,
+  getProductKind,
+  getProductKindLabel,
+  getProductSecondaryUnit,
+} from '../../utils/productUnits';
 import { calculateProductCardex } from '../../utils/financialCalculations';
 import { ProductCardexModal } from './ProductCardexModal';
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
   Package,
   Plus,
@@ -65,12 +77,30 @@ export const ProductsInventoryView: React.FC = () => {
   const [barcode, setBarcode] = useState('');
   const [title, setTitle] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [unit, setUnit] = useState('عدد');
+  const [productKind, setProductKind] = useState<ProductKind>('fabric');
+  const [unit, setUnit] = useState('کیلوگرم');
+  const [secondaryUnit, setSecondaryUnit] = useState('طاقه');
   const [buyPrice, setBuyPrice] = useState<number>(0);
   const [salePrice, setSalePrice] = useState<number>(0);
   const [stockQuantity, setStockQuantity] = useState<number>(0);
   const [reorderPoint, setReorderPoint] = useState<number>(5);
   const [description, setDescription] = useState('');
+
+  const handleSelectProductKind = (nextKind: ProductKind) => {
+    setProductKind(nextKind);
+    if (nextKind === 'fabric') {
+      setUnit('کیلوگرم');
+      setSecondaryUnit((prev) => (prev === 'کامپکت' ? 'کامپکت' : 'طاقه'));
+    } else if (nextKind === 'yarn') {
+      setUnit(YARN_PRIMARY_UNIT);
+      setSecondaryUnit(YARN_SECONDARY_UNIT);
+    } else {
+      if (!GENERAL_SELECTABLE_UNITS.includes(unit as any)) {
+        setUnit('عدد');
+      }
+      setSecondaryUnit('');
+    }
+  };
 
   const openAddProductModal = () => {
     setProductToEdit(null);
@@ -78,7 +108,9 @@ export const ProductsInventoryView: React.FC = () => {
     setBarcode('');
     setTitle('');
     setCategoryId(productCategories[0]?.id || 'default-general');
-    setUnit('عدد');
+    setProductKind('fabric');
+    setUnit('کیلوگرم');
+    setSecondaryUnit('طاقه');
     setBuyPrice(0);
     setSalePrice(0);
     setStockQuantity(0);
@@ -131,12 +163,15 @@ export const ProductsInventoryView: React.FC = () => {
 
   const openEditProductModal = (p: Product) => {
     const cardex = calculateProductCardex(p, invoices);
+    const detectedKind = getProductKind(p);
     setProductToEdit(p);
     setCode(p.code);
     setBarcode(p.barcode || '');
     setTitle(p.title);
     setCategoryId(p.categoryId);
-    setUnit(p.unit);
+    setProductKind(detectedKind);
+    setUnit(detectedKind === 'fabric' || detectedKind === 'yarn' ? 'کیلوگرم' : p.unit || 'عدد');
+    setSecondaryUnit(getProductSecondaryUnit(p));
     setBuyPrice(p.buyPrice || cardex.effectiveBuyPrice || 0);
     setSalePrice(p.salePrice);
     setStockQuantity(cardex.initialStock);
@@ -170,6 +205,16 @@ export const ProductsInventoryView: React.FC = () => {
       }
     }
 
+    const finalUnit = productKind === 'fabric' || productKind === 'yarn' ? 'کیلوگرم' : unit;
+    const finalSecondaryUnit =
+      productKind === 'yarn'
+        ? 'کارتن'
+        : productKind === 'fabric'
+        ? secondaryUnit === 'کامپکت'
+          ? 'کامپکت'
+          : 'طاقه'
+        : secondaryUnit || undefined;
+
     if (productToEdit) {
       updateProduct(productToEdit.id, {
         code,
@@ -177,7 +222,9 @@ export const ProductsInventoryView: React.FC = () => {
         title: title.trim(),
         categoryId: finalCategoryId,
         categoryTitle: finalCategoryTitle,
-        unit,
+        productKind,
+        unit: finalUnit,
+        secondaryUnit: finalSecondaryUnit,
         buyPrice,
         salePrice,
         initialStock: stockQuantity,
@@ -191,7 +238,9 @@ export const ProductsInventoryView: React.FC = () => {
         title: title.trim(),
         categoryId: finalCategoryId,
         categoryTitle: finalCategoryTitle,
-        unit,
+        productKind,
+        unit: finalUnit,
+        secondaryUnit: finalSecondaryUnit,
         buyPrice,
         salePrice,
         initialStock: stockQuantity,
@@ -397,11 +446,26 @@ export const ProductsInventoryView: React.FC = () => {
                       {p.barcode && <div className="text-[11px] text-slate-400 font-mono">بارکد: {p.barcode}</div>}
                     </td>
                     <td className="py-3 px-3">
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
-                        {p.categoryTitle}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
+                          {p.categoryTitle}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            getProductKind(p) === 'yarn'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : getProductKind(p) === 'fabric'
+                              ? 'bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC]'
+                              : 'bg-slate-50 text-slate-600'
+                          }`}
+                        >
+                          {getProductKindLabel(getProductKind(p))}
+                        </span>
+                      </div>
                     </td>
-                    <td className="py-3 px-3 text-center text-slate-600">{p.unit}</td>
+                    <td className="py-3 px-3 text-center text-slate-700 font-semibold whitespace-nowrap">
+                      {getProductDisplayUnit(p)}
+                    </td>
                     <td className="py-3 px-3 font-mono text-slate-700 text-left">
                       {formatCurrency(cardex.effectiveBuyPrice, settings.currency)}
                     </td>
@@ -530,17 +594,119 @@ export const ProductsInventoryView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              {/* Selectable Product Kind & Standardized Units (No Free-Text Typing) */}
+              <div className="p-3 bg-[#FBFBF9] border border-[#E5E5DF] rounded-xl space-y-2.5">
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">واحد شمارش</label>
-                  <input
-                    type="text"
-                    value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-center"
-                    required
-                  />
+                  <label className="block font-semibold text-slate-700 mb-1.5">
+                    نوع کالا و واحدهای شمارش (انتخابی)
+                  </label>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-[#EFEFEA] rounded-xl">
+                    {([
+                      { id: 'fabric', label: 'پارچه (کیلوگرم + طاقه/کامپکت)' },
+                      { id: 'yarn', label: 'نخ (کیلوگرم + کارتن)' },
+                      { id: 'other', label: 'سایر کالاها' },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectProductKind(opt.id)}
+                        className={`py-1.5 px-2 rounded-lg font-semibold text-[11px] transition ${
+                          productKind === opt.id
+                            ? 'bg-white text-[#0F5C52] shadow-2xs border border-[#C6E2DC]'
+                            : 'text-[#5C5C57] hover:text-[#171717]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
+                {productKind === 'fabric' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        واحد وزن (همیشه ثابت)
+                      </label>
+                      <div className="w-full bg-[#ECF5F3] border border-[#C6E2DC] text-[#0F5C52] rounded-lg px-3 py-2 text-center font-bold">
+                        کیلوگرم (واحد اصلی وزن)
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        واحد بسته‌بندی (قابل جابجایی)
+                      </label>
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#EFEFEA] rounded-lg">
+                        {FABRIC_SECONDARY_UNITS.map((u) => (
+                          <button
+                            key={u}
+                            type="button"
+                            onClick={() => setSecondaryUnit(u)}
+                            className={`py-1.5 rounded-md text-xs font-bold transition ${
+                              secondaryUnit === u
+                                ? 'bg-[#0F5C52] text-white'
+                                : 'text-[#5C5C57] hover:text-[#171717]'
+                            }`}
+                          >
+                            {u}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {productKind === 'yarn' && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2 text-center font-bold">
+                      واحد اصلی: کیلوگرم
+                    </div>
+                    <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2 text-center font-bold">
+                      واحد بسته‌بندی: کارتن
+                    </div>
+                  </div>
+                )}
+
+                {productKind === 'other' && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        واحد اصلی (انتخابی)
+                      </label>
+                      <select
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-center font-semibold"
+                        required
+                      >
+                        {GENERAL_SELECTABLE_UNITS.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        واحد فرعی (اختیاری)
+                      </label>
+                      <select
+                        value={secondaryUnit}
+                        onChange={(e) => setSecondaryUnit(e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded-lg p-2 text-center font-semibold"
+                      >
+                        {GENERAL_SECONDARY_UNITS.map((u) => (
+                          <option key={u || 'none'} value={u}>
+                            {u || 'بدون واحد فرعی'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">قیمت خرید ({settings.currency})</label>
                   <input
@@ -728,10 +894,9 @@ export const ProductsInventoryView: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">تاریخ صورتجلسه انبارگردانی</label>
-                  <input
-                    type="text"
+                  <ShamsiDateInput
                     value={stocktakingDate}
-                    onChange={(e) => setStocktakingDate(e.target.value)}
+                    onChange={setStocktakingDate}
                     className="w-full bg-white border border-slate-300 rounded-lg p-2 font-mono text-center font-bold"
                     required
                   />

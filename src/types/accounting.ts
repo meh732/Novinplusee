@@ -136,6 +136,8 @@ export interface StockAdjustment {
   voucherNumber?: number;
 }
 
+export type ProductKind = 'fabric' | 'yarn' | 'other';
+
 export interface Product {
   id: string;
   code: string;
@@ -144,7 +146,9 @@ export interface Product {
   name?: string;
   categoryId: string;
   categoryTitle?: string;
-  unit: string; // عدد, کیلوگرم, بسته, متر, ...
+  productKind?: ProductKind; // پارچه | نخ | سایر
+  unit: string; // برای پارچه و نخ همیشه کیلوگرم
+  secondaryUnit?: string; // برای پارچه: طاقه یا کامپکت | برای نخ: کارتن
   buyPrice: number;
   salePrice: number;
   stockQuantity: number;
@@ -244,6 +248,9 @@ export interface Invoice {
   voucherId?: string; // شماره سند حسابداری صادر شده
   dispatchOrderId?: string;
   dispatchNumber?: number;
+  warehouseReceiptId?: string; // رسید انبار مبنای فاکتور خرید
+  warehouseReceiptNumber?: number;
+  warehouseId?: string; // انبار مقصد در خرید مستقیم
   createdAt: string;
 }
 
@@ -300,6 +307,11 @@ export interface CompanySettings {
     autoSendInvoiceToCustomerBot?: boolean;
     autoSendChequeAlertsToBot?: boolean;
     chequeAlertStages?: [number, number, number]; // سه مرحله هشدار سررسید چک (مثلا [7, 3, 0] روز مانده)
+  };
+  warehouseWorkflow?: {
+    requireReceiptBeforePurchase: boolean; // الزام ثبت رسید انبار قبل از فاکتور خرید
+    exemptYarnFromReceipt: boolean; // معافیت کالاهای نخ از نیاز به رسید انبار
+    autoPrintLabelOnScale: boolean; // چاپ/پیش‌نمایش آنی لیبل بلافاصله پس از توزین روی باسکول
   };
 }
 
@@ -474,7 +486,10 @@ export interface FabricLabel {
   status: FabricLabelStatus;
   entryDate: string;
   entryType?: 'purchase' | 'production' | 'opening' | 'transfer';
+  receiptId?: string;
+  receiptNumber?: number;
   purchaseInvoiceId?: string;
+  supplierId?: string;
   supplierName?: string;
   dispatchOrderId?: string;
   dispatchNumber?: number;
@@ -483,7 +498,86 @@ export interface FabricLabel {
   dispatchedToContactId?: string;
   dispatchedToContactName?: string;
   carriedOverFromYear?: string;
+  transferHistory?: {
+    id: string;
+    transferNumber: number;
+    date: string;
+    fromWarehouseId: string;
+    fromWarehousePath: string;
+    toWarehouseId: string;
+    toWarehousePath: string;
+    notes?: string;
+  }[];
   notes?: string;
+  createdAt: string;
+}
+
+export interface WarehouseReceiptItem {
+  id: string;
+  productId: string;
+  productCode?: string;
+  productTitle: string;
+  unit: string;
+  secondaryUnit?: string;
+  packageType: FabricPackageType | 'carton' | 'unit';
+  packageCount: number; // تعداد طاقه / کامپکت / کارتن
+  weightKg: number; // وزن دقیق (کیلوگرم) یا مقدار
+  colorName?: string;
+  colorCode?: string;
+  lotNumber?: string;
+  labelId?: string;
+  qrCode?: string;
+  weighedAt?: string;
+  notes?: string;
+}
+
+export type WarehouseReceiptStatus = 'open' | 'invoiced' | 'cancelled';
+
+export interface WarehouseReceipt {
+  id: string;
+  receiptNumber: number;
+  date: string; // YYYY/MM/DD (Shamsi)
+  warehouseId: string;
+  warehousePath: string;
+  supplierId?: string;
+  supplierName?: string;
+  entryType: 'purchase' | 'production' | 'opening';
+  items: WarehouseReceiptItem[];
+  status: WarehouseReceiptStatus;
+  purchaseInvoiceId?: string;
+  purchaseInvoiceNumber?: number;
+  notes?: string;
+  operatorName?: string;
+  createdAt: string;
+}
+
+export interface WarehouseTransferItem {
+  id: string;
+  productId: string;
+  productCode?: string;
+  productTitle: string;
+  unit: string;
+  secondaryUnit?: string;
+  packageType?: FabricPackageType | 'carton' | 'unit';
+  packageCount: number;
+  quantity: number; // وزن (کیلوگرم) یا مقدار انتقال‌یافته
+  colorName?: string;
+  labelIds?: string[];
+  qrCodes?: string[];
+}
+
+export interface WarehouseTransfer {
+  id: string;
+  transferNumber: number;
+  date: string; // YYYY/MM/DD (Shamsi)
+  fromWarehouseId: string;
+  fromWarehousePath: string;
+  toWarehouseId: string;
+  toWarehousePath: string;
+  items: WarehouseTransferItem[];
+  driverName?: string;
+  notes?: string;
+  operatorName?: string;
   createdAt: string;
 }
 

@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import {
   calculateWarehouseMovements,
-  calculateProductCardex,
+  calculateWarehouseItemCardex,
   calculateContactCardex,
   calculateBankCardex,
+  type WarehouseCardexMovementKind,
 } from '../../utils/financialCalculations';
 import { getWarehouseFullPath } from '../../utils/warehouseUtils';
+import { getProductDisplayUnit } from '../../utils/productUnits';
 import { formatCurrency, numberToWordsPersian } from '../../utils/dateUtils';
 import {
   exportStructuredExcel,
@@ -37,6 +39,7 @@ export type StatementSection =
 interface WarehouseReportsTabProps {
   defaultSection?: StatementSection;
   initialWarehouseId?: string | null;
+  warehouseOnly?: boolean;
 }
 
 const fmtQty = (n: number) =>
@@ -47,9 +50,33 @@ const fmtQty = (n: number) =>
         maximumFractionDigits: 2,
       });
 
+const getCardexBadgeStyle = (kind: WarehouseCardexMovementKind): string => {
+  switch (kind) {
+    case 'opening':
+      return 'bg-slate-100 text-slate-700 border-slate-200';
+    case 'receipt_in':
+    case 'direct_in':
+    case 'return_in':
+    case 'adjustment_in':
+      return 'bg-[#ECF5F3] text-[#0F5C52] border-[#C6E2DC]';
+    case 'transfer_in':
+      return 'bg-blue-50 text-blue-700 border-blue-200';
+    case 'transfer_out':
+      return 'bg-amber-50 text-amber-800 border-amber-200';
+    case 'dispatch_out':
+    case 'direct_out':
+    case 'return_out':
+    case 'adjustment_out':
+      return 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]';
+    default:
+      return 'bg-[#F7F7F5] text-[#5C5C57] border-[#E5E5DF]';
+  }
+};
+
 export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
   defaultSection = 'movements',
   initialWarehouseId = null,
+  warehouseOnly = false,
 }) => {
   const {
     warehouses,
@@ -63,6 +90,8 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     cheques,
     fabricLabels,
     dispatchOrders,
+    warehouseReceipts,
+    warehouseTransfers,
     settings,
   } = useAccounting();
 
@@ -73,7 +102,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
   const [toDate, setToDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Warehouse movement filters
+  // Warehouse movement & cardex filters
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>(
     initialWarehouseId || 'all'
   );
@@ -101,7 +130,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       ? null
       : bankAccounts.find((b) => b.id === selectedBankId) || bankAccounts[0] || null;
 
-  // 1. Warehouse In/Out Movements
+  // 1. Warehouse In/Out Movements (includes Receipts, Labels, Inter-Warehouse Transfers, Dispatches, Direct, Stocktaking)
   const warehouseMovements = useMemo(
     () =>
       calculateWarehouseMovements(
@@ -117,7 +146,9 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
           fromDate: fromDate.trim() || undefined,
           toDate: toDate.trim() || undefined,
           search: searchQuery,
-        }
+        },
+        warehouseReceipts,
+        warehouseTransfers
       ),
     [
       warehouses,
@@ -125,6 +156,8 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       invoices,
       fabricLabels,
       dispatchOrders,
+      warehouseReceipts,
+      warehouseTransfers,
       selectedWarehouseId,
       movementProductId,
       movementDirection,
@@ -134,33 +167,37 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     ]
   );
 
-  // 2. Product Cardex
+  // 2. Pure Physical Warehouse Item Cardex (تاریخچه واقعی ورود و خروج کالا در انبار — بدون نمایش فاکتور مالی)
   const productCardex = useMemo(() => {
     if (!activeProduct) return null;
-    const raw = calculateProductCardex(activeProduct, invoices);
-    const q = searchQuery.trim().toLowerCase();
-    const filteredRows = raw.rows.filter((r) => {
-      if (fromDate.trim() && r.date !== 'ابتدای دوره' && r.date < fromDate.trim()) return false;
-      if (toDate.trim() && r.date !== 'ابتدای دوره' && r.date > toDate.trim()) return false;
-      if (q) {
-        const hay = `${r.documentType} ${r.documentNumber} ${r.contactName} ${r.notes || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+    return calculateWarehouseItemCardex(
+      activeProduct,
+      warehouses,
+      invoices,
+      fabricLabels,
+      dispatchOrders,
+      warehouseReceipts,
+      warehouseTransfers,
+      {
+        warehouseId: selectedWarehouseId,
+        fromDate: fromDate.trim() || undefined,
+        toDate: toDate.trim() || undefined,
+        search: searchQuery,
       }
-      return true;
-    });
-    const inStockRolls = fabricLabels.filter(
-      (l) => l.productId === activeProduct.id && l.status === 'in_stock'
     );
-    const inStockRollsWeight = Number(
-      inStockRolls.reduce((s, l) => s + (Number(l.weightKg) || 0), 0).toFixed(2)
-    );
-    return {
-      ...raw,
-      filteredRows,
-      inStockRollsCount: inStockRolls.length,
-      inStockRollsWeight,
-    };
-  }, [activeProduct, invoices, fabricLabels, fromDate, toDate, searchQuery]);
+  }, [
+    activeProduct,
+    warehouses,
+    invoices,
+    fabricLabels,
+    dispatchOrders,
+    warehouseReceipts,
+    warehouseTransfers,
+    selectedWarehouseId,
+    fromDate,
+    toDate,
+    searchQuery,
+  ]);
 
   // 3. Contact Statement
   const contactCardex = useMemo(() => {
@@ -359,60 +396,65 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     sheet: ExcelSheetDefinition;
   } | null => {
     if (!activeProduct || !productCardex) return null;
+    const whLabel =
+      selectedWarehouseId === 'all'
+        ? 'همه انبارها و زیرانبارها'
+        : getWarehouseFullPath(selectedWarehouseId, warehouses);
     const columns: ExportColumn[] = [
       { header: 'ردیف', key: 'idx', align: 'center', format: 'number', width: 7 },
       { header: 'تاریخ', key: 'date', align: 'center', width: 13 },
-      { header: 'شماره مدرک', key: 'documentNumber', align: 'center', width: 14 },
-      { header: 'شرح رویداد', key: 'documentType', align: 'right', width: 22 },
-      { header: 'طرف‌حساب / توضیح', key: 'contactAndNotes', align: 'right', width: 26 },
-      { header: `وارده (${activeProduct.unit})`, key: 'inQuantity', align: 'left', format: 'decimal', width: 13 },
-      { header: `فی وارده (${settings.currency})`, key: 'inUnitPrice', align: 'left', format: 'number', width: 15 },
-      { header: `صادره (${activeProduct.unit})`, key: 'outQuantity', align: 'left', format: 'decimal', width: 13 },
-      { header: `فی صادره (${settings.currency})`, key: 'outUnitPrice', align: 'left', format: 'number', width: 15 },
-      { header: `مانده مقداری (${activeProduct.unit})`, key: 'remainingQuantity', align: 'left', format: 'decimal', width: 15 },
-      { header: `ارزش مانده (${settings.currency})`, key: 'remainingValue', align: 'left', format: 'number', width: 18 },
+      { header: 'نوع حرکت انبار', key: 'movementLabel', align: 'right', width: 22 },
+      { header: 'شماره رسید / حواله / QR', key: 'documentRef', align: 'center', width: 22 },
+      { header: 'انبار / زیرانبار', key: 'warehousePath', align: 'right', width: 20 },
+      { header: 'بسته‌بندی', key: 'packageSummary', align: 'center', width: 16 },
+      { header: 'طرف‌حساب / مسیر', key: 'counterparty', align: 'right', width: 22 },
+      { header: `وارده (${activeProduct.unit})`, key: 'inQty', align: 'left', format: 'decimal', width: 13 },
+      { header: `صادره (${activeProduct.unit})`, key: 'outQty', align: 'left', format: 'decimal', width: 13 },
+      { header: `مانده لحظه‌ای (${activeProduct.unit})`, key: 'runningBalance', align: 'left', format: 'decimal', width: 15 },
     ];
-    const rows = productCardex.filteredRows.map((r, i) => ({
+    const rows = productCardex.rows.map((r, i) => ({
       idx: i + 1,
       date: r.date,
-      documentNumber: String(r.documentNumber),
-      documentType: r.documentType,
-      contactAndNotes: [r.contactName, r.notes].filter(Boolean).join(' — '),
-      inQuantity: r.inQuantity,
-      inUnitPrice: r.inUnitPrice,
-      outQuantity: r.outQuantity,
-      outUnitPrice: r.outUnitPrice,
-      remainingQuantity: r.remainingQuantity,
-      remainingValue: r.remainingValue,
+      movementLabel: r.movementLabel,
+      documentRef: r.documentRef,
+      warehousePath: r.warehousePath,
+      packageSummary: r.packageSummary,
+      counterparty: [r.counterparty, r.notes].filter(Boolean).join(' — '),
+      inQty: r.inQty,
+      outQty: r.outQty,
+      runningBalance: r.runningBalance,
     }));
     const totalsRow = {
       idx: '',
       date: '',
-      documentNumber: '',
-      documentType: 'جمع کل کاردکس کالا',
-      contactAndNotes: '',
-      inQuantity: productCardex.totalInQty,
-      inUnitPrice: '',
-      outQuantity: productCardex.totalOutQty,
-      outUnitPrice: '',
-      remainingQuantity: productCardex.currentStock,
-      remainingValue: productCardex.currentStockValue,
+      movementLabel: 'جمع کل ورود و خروج کاردکس انبار',
+      documentRef: '',
+      warehousePath: whLabel,
+      packageSummary:
+        productCardex.inStockLabelsCount > 0 ? `${productCardex.inStockLabelsCount} لیبل موجود` : '',
+      counterparty: '',
+      inQty: productCardex.initialStock + productCardex.totalInQty,
+      outQty: productCardex.totalOutQty,
+      runningBalance: productCardex.currentBalance,
     };
     const sheet: ExcelSheetDefinition = {
       sheetName: `کاردکس ${activeProduct.title}`,
       companyName: settings.companyName,
-      reportTitle: `کاردکس مقداری و ریالی کالا — ${activeProduct.title}`,
-      subtitle: `کد کالا: ${activeProduct.code} | واحد سنجش: ${activeProduct.unit}`,
+      reportTitle: `کاردکس تاریخچه ورود و خروج کالا — ${activeProduct.title}`,
+      subtitle: `کد کالا: ${activeProduct.code} | واحد: ${getProductDisplayUnit(activeProduct)} | انبار: ${whLabel}`,
       metaPairs: [
         { label: 'نام کالا', value: activeProduct.title },
-        { label: 'کد کالا', value: activeProduct.code },
+        { label: 'انبار انتخابی', value: whLabel },
         { label: 'موجودی اول دوره', value: `${fmtQty(productCardex.initialStock)} ${activeProduct.unit}` },
-        { label: 'موجودی فعلی انبار', value: `${fmtQty(productCardex.currentStock)} ${activeProduct.unit}` },
+        { label: 'مانده فعلی انبار', value: `${fmtQty(productCardex.currentBalance)} ${activeProduct.unit}` },
       ],
       columns,
       rows,
       totalsRow,
-      footerNote: `ارزش کل موجودی فعلی: ${formatCurrency(productCardex.currentStockValue, settings.currency)} (میانگین بهای خرید: ${formatCurrency(productCardex.effectiveBuyPrice, settings.currency)})`,
+      footerNote:
+        productCardex.inStockLabelsCount > 0
+          ? `تعداد لیبل‌های موجود در انبار: ${productCardex.inStockLabelsCount} طاقه/کامپکت (${productCardex.inStockLabelsWeight} کیلوگرم)`
+          : undefined,
     };
     return { columns, rows, totalsRow, sheet };
   };
@@ -641,15 +683,15 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
           metaPairs: data.sheet.metaPairs,
           summaryCards: [
             { label: 'موجودی اول دوره', value: `${fmtQty(productCardex.initialStock)} ${activeProduct.unit}` },
-            { label: 'وارده طی دوره', value: `${fmtQty(productCardex.periodInQty)} ${activeProduct.unit}`, tone: 'positive' },
-            { label: 'صادره طی دوره', value: `${fmtQty(productCardex.totalOutQty)} ${activeProduct.unit}`, tone: 'negative' },
-            { label: 'موجودی نهایی', value: `${fmtQty(productCardex.currentStock)} ${activeProduct.unit}`, tone: 'accent' },
+            { label: 'جمع وارده به انبار', value: `${fmtQty(productCardex.totalInQty)} ${activeProduct.unit}`, tone: 'positive' },
+            { label: 'جمع صادره از انبار', value: `${fmtQty(productCardex.totalOutQty)} ${activeProduct.unit}`, tone: 'negative' },
+            { label: 'مانده فعلی انبار', value: `${fmtQty(productCardex.currentBalance)} ${activeProduct.unit}`, tone: 'accent' },
           ],
           columns: data.columns,
           rows: data.rows,
           totalsRow: data.totalsRow,
           footerNote: data.sheet.footerNote,
-          signatures: ['انباردار مسئول (امضا و تاریخ)', 'واحد حسابداری (مهر و امضا)'],
+          signatures: ['انباردار مسئول (امضا و تاریخ)', 'سرپرست انبار (مهر و امضا)'],
         });
       }
     } else if (section === 'contact_statement') {
@@ -708,40 +750,44 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     const sheets: ExcelSheetDefinition[] = [];
     sheets.push(buildMovementsExport().sheet);
 
-    // All Products Summary Sheet
+    // All Products Physical Cardex Summary Sheet
     const allProductsRows = products.map((p, idx) => {
-      const c = calculateProductCardex(p, invoices);
-      const rollsCount = fabricLabels.filter((l) => l.productId === p.id && l.status === 'in_stock').length;
+      const c = calculateWarehouseItemCardex(
+        p,
+        warehouses,
+        invoices,
+        fabricLabels,
+        dispatchOrders,
+        warehouseReceipts,
+        warehouseTransfers,
+        { warehouseId: selectedWarehouseId }
+      );
       return {
         idx: idx + 1,
         code: p.code,
         title: p.title,
-        unit: p.unit,
+        unit: getProductDisplayUnit(p),
         initialStock: c.initialStock,
-        periodInQty: c.periodInQty,
+        periodInQty: c.totalInQty,
         totalOutQty: c.totalOutQty,
-        currentStock: c.currentStock,
-        rollsCount,
-        buyPrice: c.effectiveBuyPrice,
-        stockValue: c.currentStockValue,
+        currentStock: c.currentBalance,
+        rollsCount: c.inStockLabelsCount,
       };
     });
     sheets.push({
-      sheetName: 'خلاصه کاردکس کالاها',
+      sheetName: 'خلاصه کاردکس انبار کالاها',
       companyName: settings.companyName,
-      reportTitle: 'خلاصه گردش و موجودی تمام کالاهای انبار',
+      reportTitle: 'خلاصه گردش فیزیکی ورود و خروج تمام کالاهای انبار',
       columns: [
         { header: 'ردیف', key: 'idx', align: 'center', format: 'number', width: 7 },
         { header: 'کد کالا', key: 'code', align: 'center', width: 12 },
         { header: 'نام کالا', key: 'title', align: 'right', width: 26 },
-        { header: 'واحد', key: 'unit', align: 'center', width: 10 },
+        { header: 'واحد', key: 'unit', align: 'center', width: 16 },
         { header: 'موجودی اول دوره', key: 'initialStock', align: 'left', format: 'decimal', width: 14 },
-        { header: 'وارده دوره', key: 'periodInQty', align: 'left', format: 'decimal', width: 13 },
-        { header: 'صادره دوره', key: 'totalOutQty', align: 'left', format: 'decimal', width: 13 },
-        { header: 'موجودی نهایی', key: 'currentStock', align: 'left', format: 'decimal', width: 14 },
-        { header: 'طاقه موجود', key: 'rollsCount', align: 'center', format: 'number', width: 12 },
-        { header: `بهای واحد (${settings.currency})`, key: 'buyPrice', align: 'left', format: 'number', width: 15 },
-        { header: `ارزش کل (${settings.currency})`, key: 'stockValue', align: 'left', format: 'number', width: 18 },
+        { header: 'وارده انبار', key: 'periodInQty', align: 'left', format: 'decimal', width: 13 },
+        { header: 'صادره انبار', key: 'totalOutQty', align: 'left', format: 'decimal', width: 13 },
+        { header: 'مانده فعلی انبار', key: 'currentStock', align: 'left', format: 'decimal', width: 14 },
+        { header: 'تعداد لیبل موجود', key: 'rollsCount', align: 'center', format: 'number', width: 14 },
       ],
       rows: allProductsRows,
       totalsRow: {
@@ -754,64 +800,67 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         totalOutQty: allProductsRows.reduce((s, r) => s + r.totalOutQty, 0),
         currentStock: allProductsRows.reduce((s, r) => s + r.currentStock, 0),
         rollsCount: allProductsRows.reduce((s, r) => s + r.rollsCount, 0),
-        buyPrice: '',
-        stockValue: allProductsRows.reduce((s, r) => s + r.stockValue, 0),
       },
     });
 
     const prodExp = buildProductCardexExport();
     if (prodExp) sheets.push(prodExp.sheet);
 
-    // All Contacts Summary Sheet
-    const allContactsRows = contacts.map((c, idx) => {
-      const card = calculateContactCardex(c, invoices, vouchers, expenses, financialTransactions, cheques);
-      return {
-        idx: idx + 1,
-        code: c.code,
-        name: c.name,
-        phone: c.mobile || c.phone || '-',
-        initialBalance: card.initialBalance,
-        totalDebit: card.totalDebit,
-        totalCredit: card.totalCredit,
-        finalBalance: card.finalBalance,
-        finalBalanceType: card.finalBalanceType,
-      };
-    });
-    sheets.push({
-      sheetName: 'خلاصه حساب اشخاص',
-      companyName: settings.companyName,
-      reportTitle: 'خلاصه گردش و مانده حساب تمام مشتریان و طرف‌حساب‌ها',
-      columns: [
-        { header: 'ردیف', key: 'idx', align: 'center', format: 'number', width: 7 },
-        { header: 'کد شخص', key: 'code', align: 'center', width: 12 },
-        { header: 'نام شخص / مشتری', key: 'name', align: 'right', width: 26 },
-        { header: 'تلفن', key: 'phone', align: 'center', width: 15 },
-        { header: 'مانده اول دوره', key: 'initialBalance', align: 'left', format: 'number', width: 16 },
-        { header: 'جمع بدهکار', key: 'totalDebit', align: 'left', format: 'number', width: 16 },
-        { header: 'جمع بستانکار', key: 'totalCredit', align: 'left', format: 'number', width: 16 },
-        { header: 'مانده نهایی', key: 'finalBalance', align: 'left', format: 'number', width: 16 },
-        { header: 'تشخیص', key: 'finalBalanceType', align: 'center', width: 11 },
-      ],
-      rows: allContactsRows,
-      totalsRow: {
-        idx: '',
-        code: '',
-        name: 'جمع کل گردش اشخاص',
-        phone: '',
-        initialBalance: allContactsRows.reduce((s, r) => s + r.initialBalance, 0),
-        totalDebit: allContactsRows.reduce((s, r) => s + r.totalDebit, 0),
-        totalCredit: allContactsRows.reduce((s, r) => s + r.totalCredit, 0),
-        finalBalance: '',
-        finalBalanceType: '',
-      },
-    });
+    if (!warehouseOnly) {
+      // All Contacts Summary Sheet
+      const allContactsRows = contacts.map((c, idx) => {
+        const card = calculateContactCardex(c, invoices, vouchers, expenses, financialTransactions, cheques);
+        return {
+          idx: idx + 1,
+          code: c.code,
+          name: c.name,
+          phone: c.mobile || c.phone || '-',
+          initialBalance: card.initialBalance,
+          totalDebit: card.totalDebit,
+          totalCredit: card.totalCredit,
+          finalBalance: card.finalBalance,
+          finalBalanceType: card.finalBalanceType,
+        };
+      });
+      sheets.push({
+        sheetName: 'خلاصه حساب اشخاص',
+        companyName: settings.companyName,
+        reportTitle: 'خلاصه گردش و مانده حساب تمام مشتریان و طرف‌حساب‌ها',
+        columns: [
+          { header: 'ردیف', key: 'idx', align: 'center', format: 'number', width: 7 },
+          { header: 'کد شخص', key: 'code', align: 'center', width: 12 },
+          { header: 'نام شخص / مشتری', key: 'name', align: 'right', width: 26 },
+          { header: 'تلفن', key: 'phone', align: 'center', width: 15 },
+          { header: 'مانده اول دوره', key: 'initialBalance', align: 'left', format: 'number', width: 16 },
+          { header: 'جمع بدهکار', key: 'totalDebit', align: 'left', format: 'number', width: 16 },
+          { header: 'جمع بستانکار', key: 'totalCredit', align: 'left', format: 'number', width: 16 },
+          { header: 'مانده نهایی', key: 'finalBalance', align: 'left', format: 'number', width: 16 },
+          { header: 'تشخیص', key: 'finalBalanceType', align: 'center', width: 11 },
+        ],
+        rows: allContactsRows,
+        totalsRow: {
+          idx: '',
+          code: '',
+          name: 'جمع کل گردش اشخاص',
+          phone: '',
+          initialBalance: allContactsRows.reduce((s, r) => s + r.initialBalance, 0),
+          totalDebit: allContactsRows.reduce((s, r) => s + r.totalDebit, 0),
+          totalCredit: allContactsRows.reduce((s, r) => s + r.totalCredit, 0),
+          finalBalance: '',
+          finalBalanceType: '',
+        },
+      });
 
-    const contactExp = buildContactStatementExport();
-    if (contactExp) sheets.push(contactExp.sheet);
+      const contactExp = buildContactStatementExport();
+      if (contactExp) sheets.push(contactExp.sheet);
 
-    sheets.push(buildBankStatementExport().sheet);
+      sheets.push(buildBankStatementExport().sheet);
+    }
 
-    exportStructuredExcel('گزارش-جامع-انبار-اشخاص-بانکها.xlsx', sheets);
+    exportStructuredExcel(
+      warehouseOnly ? 'گزارش-جامع-کاردکس-انبارها.xlsx' : 'گزارش-جامع-انبار-اشخاص-بانکها.xlsx',
+      sheets
+    );
   };
 
   const resetFilters = () => {
@@ -831,19 +880,6 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         <div className="inline-flex items-center p-0.5 bg-[#EFEFEA] rounded-lg gap-0.5 overflow-x-auto max-w-full">
           <button
             type="button"
-            onClick={() => setSection('movements')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              section === 'movements'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <ArrowLeftRight className={`w-3.5 h-3.5 ${section === 'movements' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>ورود و خروج انبارها</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setSection('product_cardex')}
             className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
               section === 'product_cardex'
@@ -852,34 +888,51 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
             }`}
           >
             <Package className={`w-3.5 h-3.5 ${section === 'product_cardex' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>کاردکس کالا</span>
+            <span>کاردکس کالا (تاریخچه ورود و خروج)</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setSection('contact_statement')}
+            onClick={() => setSection('movements')}
             className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              section === 'contact_statement'
+              section === 'movements'
                 ? 'bg-white text-[#171717] shadow-2xs'
                 : 'text-[#5C5C57] hover:text-[#171717]'
             }`}
           >
-            <Users className={`w-3.5 h-3.5 ${section === 'contact_statement' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>صورتحساب اشخاص و مشتریان</span>
+            <ArrowLeftRight className={`w-3.5 h-3.5 ${section === 'movements' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
+            <span>دفتر کل ورود و خروج انبارها</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSection('bank_statement')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
-              section === 'bank_statement'
-                ? 'bg-white text-[#171717] shadow-2xs'
-                : 'text-[#5C5C57] hover:text-[#171717]'
-            }`}
-          >
-            <Landmark className={`w-3.5 h-3.5 ${section === 'bank_statement' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
-            <span>صورتحساب بانک‌ها و صندوق</span>
-          </button>
+          {!warehouseOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSection('contact_statement')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  section === 'contact_statement'
+                    ? 'bg-white text-[#171717] shadow-2xs'
+                    : 'text-[#5C5C57] hover:text-[#171717]'
+                }`}
+              >
+                <Users className={`w-3.5 h-3.5 ${section === 'contact_statement' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
+                <span>صورتحساب اشخاص و مشتریان</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSection('bank_statement')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  section === 'bank_statement'
+                    ? 'bg-white text-[#171717] shadow-2xs'
+                    : 'text-[#5C5C57] hover:text-[#171717]'
+                }`}
+              >
+                <Landmark className={`w-3.5 h-3.5 ${section === 'bank_statement' ? 'text-[#0F5C52]' : 'text-[#8A8A82]'}`} />
+                <span>صورتحساب بانک‌ها و صندوق</span>
+              </button>
+            </>
+          )}
         </div>
 
         {/* Direct Export Actions */}
@@ -963,17 +1016,32 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         )}
 
         {section === 'product_cardex' && (
-          <select
-            value={activeProduct?.id || ''}
-            onChange={(e) => setSelectedProductId(e.target.value)}
-            className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none min-w-[220px]"
-          >
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title} ({p.code}) — موجودی: {p.stockQuantity} {p.unit}
-              </option>
-            ))}
-          </select>
+          <>
+            <select
+              value={activeProduct?.id || ''}
+              onChange={(e) => setSelectedProductId(e.target.value)}
+              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none min-w-[220px]"
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title} ({p.code}) — موجودی: {p.stockQuantity} {p.unit}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={selectedWarehouseId}
+              onChange={(e) => setSelectedWarehouseId(e.target.value)}
+              className="bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg px-2.5 py-1.5 text-xs font-medium outline-none min-w-[165px]"
+            >
+              <option value="all">همه انبارها و زیرانبارها</option>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {getWarehouseFullPath(w.id, warehouses)}
+                </option>
+              ))}
+            </select>
+          </>
         )}
 
         {section === 'contact_statement' && (
@@ -1184,122 +1252,133 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         </div>
       )}
 
-      {/* SECTION 2: PRODUCT CARDEX */}
+      {/* SECTION 2: PURE PHYSICAL WAREHOUSE ITEM CARDEX (تاریخچه واقعی ورود و خروج کالا — بدون نمایش فاکتور مالی) */}
       {section === 'product_cardex' && activeProduct && productCardex && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 lg:grid-cols-4 bg-white rounded-xl border border-[#E5E5DF] divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-[#EFEFEA]">
             <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">موجودی اول دوره</div>
+              <div className="text-[11px] text-[#5C5C57]">موجودی اول دوره انبار</div>
               <div className="text-sm font-bold font-mono tabular-nums text-[#171717] mt-0.5">
                 {fmtQty(productCardex.initialStock)} {activeProduct.unit}
               </div>
             </div>
             <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">وارده طی دوره</div>
+              <div className="text-[11px] text-[#5C5C57]">جمع وارده به انبار (رسید / انتقال)</div>
               <div className="text-sm font-bold font-mono tabular-nums text-[#15803D] mt-0.5">
-                +{fmtQty(productCardex.periodInQty)} {activeProduct.unit}
+                +{fmtQty(productCardex.totalInQty)} {activeProduct.unit}
               </div>
             </div>
             <div className="px-3.5 py-2.5">
-              <div className="text-[11px] text-[#5C5C57]">صادره طی دوره</div>
+              <div className="text-[11px] text-[#5C5C57]">جمع صادره از انبار (حواله / خروج)</div>
               <div className="text-sm font-bold font-mono tabular-nums text-[#B91C1C] mt-0.5">
                 -{fmtQty(productCardex.totalOutQty)} {activeProduct.unit}
               </div>
             </div>
             <div className="px-3.5 py-2.5">
               <div className="text-[11px] text-[#5C5C57]">
-                مانده نهایی · {productCardex.inStockRollsCount > 0 ? `${productCardex.inStockRollsCount} طاقه موجود (${productCardex.inStockRollsWeight} kg)` : 'ارزش انبار'}
+                مانده فیزیکی انبار
+                {productCardex.inStockLabelsCount > 0
+                  ? ` · ${productCardex.inStockLabelsCount} طاقه/کامپکت (${productCardex.inStockLabelsWeight} kg)`
+                  : productCardex.transferQty > 0
+                  ? ` · انتقال بین‌انبار: ${fmtQty(productCardex.transferQty)} ${activeProduct.unit}`
+                  : ''}
               </div>
               <div className="text-sm font-bold font-mono tabular-nums text-[#0F5C52] mt-0.5">
-                {fmtQty(productCardex.currentStock)} {activeProduct.unit}{' '}
-                <span className="text-[11px] text-[#5C5C57] font-normal">
-                  ({formatCurrency(productCardex.currentStockValue, settings.currency)})
-                </span>
+                {fmtQty(productCardex.currentBalance)} {activeProduct.unit}
               </div>
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
-            <PinchZoomReportWrapper contentMinWidth={820}>
+            <PinchZoomReportWrapper contentMinWidth={860}>
               <table className="w-full text-right text-xs">
                 <thead className="bg-[#FBFBF9] border-b border-[#E5E5DF] text-[#5C5C57] font-semibold">
                   <tr>
                     <th className="py-2 px-2 text-center w-9">#</th>
                     <th className="py-2 px-2.5 font-mono w-24">تاریخ</th>
-                    <th className="py-2 px-2.5 font-mono w-20">مدرک</th>
-                    <th className="py-2 px-2.5">شرح رویداد و طرف‌حساب</th>
+                    <th className="py-2 px-2.5 w-44">نوع حرکت انبار</th>
+                    <th className="py-2 px-2.5 font-mono">شماره رسید / حواله / QR</th>
+                    <th className="py-2 px-2.5">انبار / زیرانبار</th>
+                    <th className="py-2 px-2 text-center">بسته‌بندی</th>
+                    <th className="py-2 px-2.5">طرف‌حساب / مسیر انتقال</th>
                     <th className="py-2 px-2.5 text-left w-24">وارده ({activeProduct.unit})</th>
-                    <th className="py-2 px-2.5 text-left w-28">فی وارده</th>
                     <th className="py-2 px-2.5 text-left w-24">صادره ({activeProduct.unit})</th>
-                    <th className="py-2 px-2.5 text-left w-28">فی صادره</th>
-                    <th className="py-2 px-2.5 text-left w-24 bg-[#F4F4F0]">مانده مقداری</th>
-                    <th className="py-2 px-2.5 text-left w-32 bg-[#F4F4F0]">ارزش مانده ({settings.currency})</th>
+                    <th className="py-2 px-2.5 text-left w-28 bg-[#F4F4F0]">مانده لحظه‌ای انبار</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFEFEA]">
-                  {productCardex.filteredRows.length === 0 ? (
+                  {productCardex.rows.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="py-10 text-center text-[#8A8A82]">
-                        گردشی برای این کالا در بازه انتخابی ثبت نشده است.
+                        هیچ تاریخچه ورود یا خروجی برای این کالا در انبار انتخابی ثبت نشده است.
                       </td>
                     </tr>
                   ) : (
-                    productCardex.filteredRows.map((row, idx) => (
+                    productCardex.rows.map((row, idx) => (
                       <tr key={row.id || idx} className="hover:bg-[#FBFBF9] transition">
                         <td className="py-2 px-2 text-center font-mono text-[#8A8A82]">{idx + 1}</td>
                         <td className="py-2 px-2.5 font-mono text-[#5C5C57] whitespace-nowrap">{row.date}</td>
-                        <td className="py-2 px-2.5 font-mono font-semibold text-[#171717]">{row.documentNumber}</td>
+                        <td className="py-2 px-2.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold ${getCardexBadgeStyle(
+                              row.kind
+                            )}`}
+                          >
+                            {row.movementLabel}
+                          </span>
+                        </td>
+                        <td className="py-2 px-2.5 font-mono text-[11px] font-semibold text-[#0F5C52] whitespace-nowrap">
+                          {row.documentRef}
+                        </td>
+                        <td
+                          className="py-2 px-2.5 text-[#3F3F3B] max-w-[170px] truncate"
+                          title={row.warehousePath}
+                        >
+                          {row.warehousePath}
+                        </td>
+                        <td className="py-2 px-2 text-center text-[11px] text-[#5C5C57] whitespace-nowrap">
+                          {row.packageSummary}
+                        </td>
                         <td className="py-2 px-2.5">
-                          <div className="font-medium text-[#171717]">
-                            {row.documentType} {row.contactName ? `— ${row.contactName}` : ''}
-                          </div>
+                          <div className="font-medium text-[#171717]">{row.counterparty}</div>
                           {row.notes && (
-                            <div className="text-[11px] text-[#5C5C57] mt-0.5">{row.notes}</div>
+                            <div className="text-[10px] text-[#8A8A82] mt-0.5">{row.notes}</div>
                           )}
                         </td>
                         <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#15803D]">
-                          {row.inQuantity > 0 ? `+${fmtQty(row.inQuantity)}` : '-'}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums text-[#5C5C57]">
-                          {row.inUnitPrice > 0 ? row.inUnitPrice.toLocaleString() : '-'}
+                          {row.inQty > 0 ? `+${fmtQty(row.inQty)}` : '-'}
                         </td>
                         <td className="py-2 px-2.5 text-left font-mono tabular-nums font-semibold text-[#B91C1C]">
-                          {row.outQuantity > 0 ? `-${fmtQty(row.outQuantity)}` : '-'}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums text-[#5C5C57]">
-                          {row.outUnitPrice > 0 ? row.outUnitPrice.toLocaleString() : '-'}
-                        </td>
-                        <td className="py-2 px-2.5 text-left font-mono tabular-nums font-bold text-[#171717] bg-[#FBFBF9]">
-                          {fmtQty(row.remainingQuantity)}
+                          {row.outQty > 0 ? `-${fmtQty(row.outQty)}` : '-'}
                         </td>
                         <td className="py-2 px-2.5 text-left font-mono tabular-nums font-bold text-[#0F5C52] bg-[#FBFBF9]">
-                          {row.remainingValue.toLocaleString()}
+                          {fmtQty(row.runningBalance)}{' '}
+                          <span className="text-[10px] font-sans font-normal text-[#8A8A82]">
+                            {activeProduct.unit}
+                          </span>
                         </td>
                       </tr>
                     ))
                   )}
                 </tbody>
-                <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
-                  <tr>
-                    <td colSpan={4} className="py-2.5 px-3">
-                      جمع کل گردش کاردکس (شامل اول دوره):
-                    </td>
-                    <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
-                      {fmtQty(productCardex.totalInQty)}
-                    </td>
-                    <td />
-                    <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#B91C1C]">
-                      {fmtQty(productCardex.totalOutQty)}
-                    </td>
-                    <td />
-                    <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#171717]">
-                      {fmtQty(productCardex.currentStock)}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#0F5C52]">
-                      {productCardex.currentStockValue.toLocaleString()}
-                    </td>
-                  </tr>
-                </tfoot>
+                {productCardex.rows.length > 0 && (
+                  <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
+                    <tr>
+                      <td colSpan={7} className="py-2.5 px-3">
+                        جمع کل گردش فیزیکی کاردکس انبار (شامل موجودی اول دوره):
+                      </td>
+                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
+                        +{fmtQty(productCardex.initialStock + productCardex.totalInQty)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#B91C1C]">
+                        -{fmtQty(productCardex.totalOutQty)}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#0F5C52]">
+                        {fmtQty(productCardex.currentBalance)} {activeProduct.unit}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </PinchZoomReportWrapper>
           </div>

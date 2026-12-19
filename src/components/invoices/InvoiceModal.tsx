@@ -1,20 +1,33 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   DispatchOrder,
+  FabricLabel,
   Invoice,
   InvoiceItem,
   InvoiceType,
   MultiSettlement,
-  ChequePayment
+  ChequePayment,
+  ProductKind,
+  WarehouseReceipt
 } from '../../types/accounting';
 import { useAccounting } from '../../context/AccountingContext';
 import {
   getCurrentShamsiDate,
   formatCurrency,
   formatNumberWithCommas,
-  parseNumberFromInput,
-  numberToWordsPersian
+  parseNumberFromInput
 } from '../../utils/dateUtils';
+import {
+  FABRIC_SECONDARY_UNITS,
+  GENERAL_SELECTABLE_UNITS,
+  YARN_PRIMARY_UNIT,
+  YARN_SECONDARY_UNIT,
+  getDefaultFabricPackageType,
+  getProductKind,
+  isYarnProduct,
+} from '../../utils/productUnits';
+import { buildWarehouseTree, flattenWarehouseTree } from '../../utils/warehouseUtils';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
   X,
   Plus,
@@ -25,22 +38,18 @@ import {
   Landmark,
   CreditCard,
   FileCheck,
-  Percent,
-  Calculator,
   UserPlus,
-  ArrowLeft,
-  ArrowRight,
   CornerDownLeft,
   Split,
-  Layers,
-  Smartphone,
-  Monitor,
   CheckCircle2,
   AlertCircle,
   HelpCircle,
   Tag,
   PackagePlus,
-  Printer
+  Printer,
+  Scale,
+  QrCode,
+  Warehouse as WarehouseIcon
 } from 'lucide-react';
 import { SearchableProductSelect } from '../common/SearchableProductSelect';
 
@@ -48,24 +57,31 @@ interface InvoiceModalProps {
   initialType?: InvoiceType;
   invoiceToEdit?: Invoice | null;
   prefillFromDispatch?: DispatchOrder | null;
+  prefillFromReceipt?: WarehouseReceipt | null;
   onClose: () => void;
   onSavedAndPrint?: (invoice: Invoice) => void;
   onDispatchInvoiceSaved?: (invoice: Invoice) => void;
+  onPurchaseLabelsGenerated?: (labels: FabricLabel[], invoice: Invoice) => void;
 }
 
 export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   initialType = 'sales',
   invoiceToEdit,
   prefillFromDispatch,
+  prefillFromReceipt,
   onClose,
   onSavedAndPrint,
   onDispatchInvoiceSaved,
+  onPurchaseLabelsGenerated,
 }) => {
   const {
     contacts,
     products,
     productCategories,
     bankAccounts,
+    warehouses,
+    fabricLabels,
+    warehouseReceipts,
     settings,
     addInvoice,
     updateInvoice,
@@ -76,8 +92,22 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     addProduct
   } = useAccounting();
 
+  const flatWarehouses = useMemo(
+    () => flattenWarehouseTree(buildWarehouseTree(warehouses, fabricLabels)),
+    [warehouses, fabricLabels]
+  );
+
   const [linkedDispatch, setLinkedDispatch] = useState<DispatchOrder | null>(
     prefillFromDispatch || null
+  );
+  const [linkedReceipt, setLinkedReceipt] = useState<WarehouseReceipt | null>(
+    prefillFromReceipt || null
+  );
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>(
+    prefillFromReceipt?.warehouseId ||
+      invoiceToEdit?.warehouseId ||
+      warehouses[0]?.id ||
+      'wh-main'
   );
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -85,22 +115,33 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [mobileTab, setMobileTab] = useState<'info' | 'items' | 'settlement'>('items');
 
   // Invoice basic details
-  const [invoiceType, setInvoiceType] = useState<InvoiceType>(invoiceToEdit?.type || initialType);
+  const [invoiceType, setInvoiceType] = useState<InvoiceType>(
+    invoiceToEdit?.type || (prefillFromReceipt ? 'purchase' : initialType)
+  );
   const [invoiceNumber, setInvoiceNumber] = useState<number>(() => {
     if (invoiceToEdit) return invoiceToEdit.invoiceNumber;
     const max = invoices.length > 0 ? Math.max(...invoices.map((i) => i.invoiceNumber)) : 1000;
     return max + 1;
   });
-  const [date, setDate] = useState<string>(invoiceToEdit?.date || getCurrentShamsiDate());
-  const [dueDate, setDueDate] = useState<string>(invoiceToEdit?.dueDate || '');
+  const [date, setDate] = useState<string>(
+    invoiceToEdit?.date || prefillFromReceipt?.date || getCurrentShamsiDate()
+  );
+  const [dueDate] = useState<string>(invoiceToEdit?.dueDate || '');
   const [selectedContactId, setSelectedContactId] = useState<string>(
-    invoiceToEdit?.contactId || prefillFromDispatch?.contactId || ''
+    invoiceToEdit?.contactId ||
+      prefillFromDispatch?.contactId ||
+      prefillFromReceipt?.supplierId ||
+      ''
   );
   const [notes, setNotes] = useState<string>(
     invoiceToEdit?.notes ||
       (prefillFromDispatch
         ? `صادر شده بر مبنای حواله خروج / بیجک #${prefillFromDispatch.dispatchNumber}${
             prefillFromDispatch.notes ? ` - ${prefillFromDispatch.notes}` : ''
+          }`
+        : prefillFromReceipt
+        ? `صادر شده بر مبنای رسید انبار #${prefillFromReceipt.receiptNumber} (${prefillFromReceipt.warehousePath})${
+            prefillFromReceipt.notes ? ` - ${prefillFromReceipt.notes}` : ''
           }`
         : '')
   );
@@ -111,16 +152,108 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const [quickContactName, setQuickContactName] = useState('');
   const [quickContactPhone, setQuickContactPhone] = useState('');
 
-  // Quick product inline add state
+  // Quick product inline add state (selectable units — no free-text typing)
   const [showQuickProduct, setShowQuickProduct] = useState(false);
   const [quickProductTitle, setQuickProductTitle] = useState('');
-  const [quickProductUnit, setQuickProductUnit] = useState('عدد');
+  const [quickProductKind, setQuickProductKind] = useState<ProductKind>('fabric');
+  const [quickProductUnit, setQuickProductUnit] = useState('کیلوگرم');
+  const [quickProductSecondaryUnit, setQuickProductSecondaryUnit] = useState('طاقه');
   const [quickProductBuyPrice, setQuickProductBuyPrice] = useState<number>(0);
   const [quickProductSalePrice, setQuickProductSalePrice] = useState<number>(0);
   const [quickProductInitialStock, setQuickProductInitialStock] = useState<number>(0);
 
   // Keyboard shortcut hints toggle
   const [showKeyboardHelp, setShowKeyboardHelp] = useState(false);
+
+  // Helper: convert a weighed WarehouseReceipt into Purchase Invoice items (grouped by product with full roll details)
+  const buildItemsFromReceipt = (rcp: WarehouseReceipt): InvoiceItem[] => {
+    const grouped = new Map<
+      string,
+      {
+        productId: string;
+        productCode?: string;
+        productTitle: string;
+        totalWeightKg: number;
+        packageCount: number;
+        pkgTypes: Set<string>;
+        colors: Set<string>;
+        rolls: NonNullable<InvoiceItem['fabricDetails']>['rolls'];
+      }
+    >();
+
+    rcp.items.forEach((it) => {
+      const key = it.productId;
+      const existing = grouped.get(key) || {
+        productId: it.productId,
+        productCode: it.productCode,
+        productTitle: it.productTitle,
+        totalWeightKg: 0,
+        packageCount: 0,
+        pkgTypes: new Set<string>(),
+        colors: new Set<string>(),
+        rolls: [],
+      };
+      existing.totalWeightKg += Number(it.weightKg) || 0;
+      existing.packageCount += Number(it.packageCount) || 1;
+      const pkgFa =
+        it.packageType === 'compact'
+          ? 'کامپکت'
+          : it.packageType === 'roll'
+          ? 'طاقه'
+          : it.packageType === 'carton'
+          ? 'کارتن'
+          : 'واحد';
+      existing.pkgTypes.add(pkgFa);
+      if (it.colorName) existing.colors.add(it.colorName);
+      if (it.qrCode && (it.packageType === 'roll' || it.packageType === 'compact')) {
+        existing.rolls!.push({
+          qrCode: it.qrCode,
+          colorName: it.colorName || 'خام',
+          packageType: it.packageType,
+          weightKg: Number(it.weightKg) || 0,
+          warehousePath: rcp.warehousePath,
+        });
+      }
+      grouped.set(key, existing);
+    });
+
+    const taxPct = settings.enableTax !== false ? (settings.defaultTaxRate ?? 10) : 0;
+    return Array.from(grouped.values()).map((g, idx) => {
+      const prd = products.find((p) => p.id === g.productId);
+      const qty = Number(g.totalWeightKg.toFixed(2));
+      const unitPrice = prd?.buyPrice || 0;
+      const gross = Math.round(qty * unitPrice);
+      const taxAmount = Math.round((gross * taxPct) / 100);
+      const pkgLabel = Array.from(g.pkgTypes).join('/');
+      const colorsArr = Array.from(g.colors);
+      return {
+        id: `itm-rcp-${Date.now()}-${idx}`,
+        productId: g.productId,
+        productCode: g.productCode || prd?.code,
+        productTitle: g.productTitle || prd?.title || 'کالا',
+        unit: prd?.unit || 'کیلوگرم',
+        quantity: qty,
+        unitPrice,
+        discountPercent: 0,
+        discountAmount: 0,
+        taxPercent: taxPct,
+        taxAmount,
+        totalPrice: gross + taxAmount,
+        description: `رسید انبار #${rcp.receiptNumber} (${g.packageCount} ${pkgLabel}${
+          colorsArr.length ? ` - ${colorsArr.join('، ')}` : ''
+        })`,
+        fabricDetails:
+          g.rolls && g.rolls.length > 0
+            ? {
+                rollCount: g.rolls.length,
+                packageType: pkgLabel,
+                colors: colorsArr,
+                rolls: g.rolls,
+              }
+            : undefined,
+      };
+    });
+  };
 
   // Invoice Items
   const [items, setItems] = useState<InvoiceItem[]>(() => {
@@ -189,12 +322,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         });
       }
     }
+    if (prefillFromReceipt && prefillFromReceipt.items.length > 0) {
+      return buildItemsFromReceipt(prefillFromReceipt);
+    }
     return [
       {
         id: `item-${Date.now()}-1`,
         productId: '',
         productTitle: '',
-        unit: 'عدد',
+        unit: 'کیلوگرم',
         quantity: 1,
         unitPrice: 0,
         discountPercent: 0,
@@ -251,8 +387,19 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         const prd = products.find((p) => p.id === val);
         if (prd) {
           row.productTitle = prd.title;
-          row.unit = prd.unit || 'عدد';
+          row.productCode = prd.code;
+          row.unit = prd.unit || 'کیلوگرم';
           row.unitPrice = isPurchaseMode ? prd.buyPrice : prd.salePrice;
+          if (!isYarnProduct(prd) && !linkedReceipt) {
+            const defPkg = getDefaultFabricPackageType(prd) === 'compact' ? 'کامپکت' : 'طاقه';
+            row.fabricDetails = {
+              rollCount: 1,
+              packageType: row.fabricDetails?.packageType || defPkg,
+              colors: row.fabricDetails?.colors?.length ? row.fabricDetails.colors : ['خام'],
+            };
+          } else if (isYarnProduct(prd)) {
+            row.fabricDetails = undefined;
+          }
         }
       }
 
@@ -270,6 +417,23 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       next[index] = row;
       return next;
     });
+  };
+
+  const updateItemFabricMeta = (index: number, patch: { packageType?: string; color?: string }) => {
+    setItems((prev) =>
+      prev.map((row, idx) => {
+        if (idx !== index) return row;
+        const current = row.fabricDetails || { rollCount: 1, packageType: 'طاقه', colors: ['خام'] };
+        return {
+          ...row,
+          fabricDetails: {
+            ...current,
+            packageType: patch.packageType !== undefined ? patch.packageType : current.packageType,
+            colors: patch.color !== undefined ? [patch.color] : current.colors,
+          },
+        };
+      })
+    );
   };
 
   const addItemRow = (focusNewRow = true) => {
@@ -622,15 +786,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     setShowQuickContact(false);
   };
 
-  // Inline Product Add
+  // Inline Product Add (with selectable units by product kind)
   const handleAddQuickProduct = () => {
     if (!quickProductTitle.trim()) return;
     const defaultCat = productCategories[0];
+    const resolvedUnit =
+      quickProductKind === 'fabric'
+        ? 'کیلوگرم'
+        : quickProductKind === 'yarn'
+        ? YARN_PRIMARY_UNIT
+        : quickProductUnit || 'عدد';
+    const resolvedSecondaryUnit =
+      quickProductKind === 'fabric'
+        ? quickProductSecondaryUnit === 'کامپکت'
+          ? 'کامپکت'
+          : 'طاقه'
+        : quickProductKind === 'yarn'
+        ? YARN_SECONDARY_UNIT
+        : undefined;
+
     const newPrd = addProduct({
       title: quickProductTitle.trim(),
       categoryId: defaultCat?.id || 'cat-1',
       categoryTitle: defaultCat?.title || 'کالاهای عمومی',
-      unit: quickProductUnit.trim() || 'عدد',
+      productKind: quickProductKind,
+      unit: resolvedUnit,
+      secondaryUnit: resolvedSecondaryUnit,
       buyPrice: quickProductBuyPrice || 0,
       salePrice: quickProductSalePrice || quickProductBuyPrice || 0,
       initialStock: quickProductInitialStock || 0,
@@ -651,8 +832,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         {
           id: `item-${Date.now()}-${prev.length + 1}`,
           productId: newPrd.id,
+          productCode: newPrd.code,
           productTitle: newPrd.title,
-          unit: newPrd.unit || 'عدد',
+          unit: newPrd.unit || 'کیلوگرم',
           quantity: 1,
           unitPrice: price,
           discountPercent: 0,
@@ -660,6 +842,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           taxPercent: taxPct,
           taxAmount: taxAmt,
           totalPrice: price + taxAmt,
+          fabricDetails:
+            quickProductKind === 'fabric'
+              ? {
+                  rollCount: 1,
+                  packageType: resolvedSecondaryUnit || 'طاقه',
+                  colors: ['خام'],
+                }
+              : undefined,
         },
       ]);
     }
@@ -756,6 +946,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     setFormError(null);
   };
 
+  // Attach an existing open Warehouse Receipt directly into a new Purchase Invoice
+  const handleAttachWarehouseReceipt = (receiptId: string) => {
+    if (!receiptId) {
+      setLinkedReceipt(null);
+      return;
+    }
+    const rcp = warehouseReceipts.find((r) => r.id === receiptId);
+    if (!rcp) return;
+    setLinkedReceipt(rcp);
+    setInvoiceType('purchase');
+    setSelectedWarehouseId(rcp.warehouseId);
+    if (rcp.supplierId) setSelectedContactId(rcp.supplierId);
+    if (rcp.date) setDate(rcp.date);
+    setNotes((prev) =>
+      prev && prev.includes(`#${rcp.receiptNumber}`)
+        ? prev
+        : `صادر شده بر مبنای رسید انبار #${rcp.receiptNumber} (${rcp.warehousePath})${
+            rcp.notes ? ` - ${rcp.notes}` : ''
+          }`
+    );
+    if (rcp.items.length > 0) {
+      setItems(buildItemsFromReceipt(rcp));
+    }
+    setFormError(null);
+  };
+
   // Save invoice handler
   const saveInvoiceProcess = (shouldPrint: boolean) => {
     setFormError(null);
@@ -781,6 +997,32 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       return;
     }
 
+    // Enforce Warehouse Receipt Before Purchase policy (configured in Company Settings)
+    const requireReceiptBeforePurchase =
+      settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true;
+    const exemptYarnFromReceipt = settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true;
+
+    if (!invoiceToEdit && invoiceType === 'purchase' && !linkedReceipt && requireReceiptBeforePurchase) {
+      const blockedItems = rawValidItems.filter((it) => {
+        const existingPrd =
+          products.find((p) => p.id === it.productId) ||
+          products.find((p) => p.title.trim() === it.productTitle.trim());
+        if (!exemptYarnFromReceipt) return true;
+        return !isYarnProduct(existingPrd || { title: it.productTitle, unit: it.unit });
+      });
+
+      if (blockedItems.length > 0) {
+        const names = blockedItems.map((b) => b.productTitle || 'کالا').join('، ');
+        setFormError(
+          `طبق تنظیمات گردش‌کار انبار، ثبت فاکتور خرید برای «${names}» بدون رسید انبار (توزین روی باسکول) مجاز نیست. ابتدا در بخش «انبارداری ← رسید انبار و باسکول» رسید بزنید و سپس از همان رسید (یا کادر بالا) فاکتور خرید صادر کنید${
+            exemptYarnFromReceipt ? ' (در حال حاضر فقط خرید نخ بدون نیاز به رسید مجاز است)' : ''
+          }. این قانون در «تنظیمات شرکت» قابل تغییر است.`
+        );
+        setMobileTab('items');
+        return;
+      }
+    }
+
     // Ensure any custom typed product without productId is registered in inventory so stock & cardex work
     const defaultCat = productCategories[0];
     const validItems: InvoiceItem[] = rawValidItems.map((it) => {
@@ -793,7 +1035,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
           title: it.productTitle.trim(),
           categoryId: defaultCat?.id || 'cat-1',
           categoryTitle: defaultCat?.title || 'کالاهای عمومی',
-          unit: it.unit || 'عدد',
+          unit: it.unit || 'کیلوگرم',
           buyPrice: isPurchaseMode ? it.unitPrice : Math.round(it.unitPrice * 0.85),
           salePrice: !isPurchaseMode ? it.unitPrice : Math.round(it.unitPrice * 1.2),
           stockQuantity: 0,
@@ -813,6 +1055,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       creditAmount: remainingCredit,
       discountAmount: discountSettlement,
     };
+
+    const resolvedWarehouseId = linkedReceipt?.warehouseId || selectedWarehouseId;
 
     let savedInvoice: Invoice;
     if (invoiceToEdit) {
@@ -834,6 +1078,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         grandTotal,
         settlement,
         notes,
+        warehouseId: resolvedWarehouseId,
       };
       updateInvoice(invoiceToEdit.id, updatedPayload);
       savedInvoice = { ...invoiceToEdit, ...updatedPayload };
@@ -858,11 +1103,46 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         notes,
         dispatchOrderId: linkedDispatch?.id,
         dispatchNumber: linkedDispatch?.dispatchNumber,
+        warehouseReceiptId: linkedReceipt?.id,
+        warehouseReceiptNumber: linkedReceipt?.receiptNumber,
+        warehouseId: resolvedWarehouseId,
       });
 
       if (linkedDispatch) {
         void completeDispatchWithInvoice(linkedDispatch.id, savedInvoice);
         onDispatchInvoiceSaved?.(savedInvoice);
+      }
+
+      // If direct purchase invoice auto-generated 1 QR label per fabric roll row, pass them for immediate printing
+      if (savedInvoice.type === 'purchase' && !linkedReceipt && onPurchaseLabelsGenerated) {
+        const generatedLabels: FabricLabel[] = [];
+        savedInvoice.items.forEach((it, idx) => {
+          const rolls = it.fabricDetails?.rolls || [];
+          rolls.forEach((r, rIdx) => {
+            generatedLabels.push({
+              id: `fl-inv-${savedInvoice.id}-${idx}-${rIdx}`,
+              qrCode: r.qrCode,
+              productId: it.productId,
+              productCode: it.productCode,
+              productTitle: it.productTitle,
+              packageType: r.packageType,
+              colorName: r.colorName,
+              weightKg: r.weightKg,
+              warehouseId: resolvedWarehouseId,
+              warehousePath: r.warehousePath,
+              entryDate: savedInvoice.date,
+              entryType: 'purchase',
+              status: 'in_stock',
+              purchaseInvoiceId: savedInvoice.id,
+              supplierId: savedInvoice.contactId,
+              supplierName: savedInvoice.contactName,
+              createdAt: savedInvoice.createdAt,
+            });
+          });
+        });
+        if (generatedLabels.length > 0) {
+          onPurchaseLabelsGenerated(generatedLabels, savedInvoice);
+        }
       }
     }
 
@@ -893,6 +1173,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     ? `ویرایش فاکتور شماره ${invoiceToEdit.invoiceNumber}`
                     : prefillFromDispatch
                     ? `ثبت فاکتور از حواله خروج #${prefillFromDispatch.dispatchNumber}`
+                    : linkedReceipt
+                    ? `ثبت فاکتور خرید از رسید انبار #${linkedReceipt.receiptNumber}`
                     : 'ثبت فاکتور جدید'}
                 </h3>
                 {prefillFromDispatch ? (
@@ -902,6 +1184,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       .reduce((s, r) => s + (Number(r.weightKg) || 0), 0)
                       .toFixed(2)}{' '}
                     کیلوگرم
+                  </span>
+                ) : linkedReceipt ? (
+                  <span className="bg-[#ECF5F3] text-[#0F5C52] text-[10px] font-semibold px-2 py-0.5 rounded-md border border-[#C6E2DC] tabular-nums">
+                    {linkedReceipt.warehousePath} • {linkedReceipt.items.length} قلم /{' '}
+                    {linkedReceipt.items
+                      .reduce((s, i) => s + (Number(i.weightKg) || 0), 0)
+                      .toFixed(2)}{' '}
+                    کیلوگرم (بدون تکرار در موجودی)
                   </span>
                 ) : (
                   <span className="bg-[#ECF5F3] text-[#0F5C52] text-[10px] font-semibold px-1.5 py-0.5 rounded border border-[#C6E2DC] hidden md:inline-flex items-center gap-1">
@@ -913,6 +1203,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               <span className="text-[10px] sm:text-[11px] text-[#5C5C57] hidden sm:inline-block mt-0.5">
                 {prefillFromDispatch
                   ? 'وزن‌های دقیق بارکدهای انتخاب‌شده قرار داده شده است؛ فی، تخفیف و تسویه را بررسی و ثبت کنید'
+                  : linkedReceipt
+                  ? 'موجودی انبار قبلاً در رسید ثبت شده است؛ این فاکتور فقط قیمت خرید، سند حسابداری و تسویه را ثبت می‌کند'
                   : 'تسویه چندگانه نقدی، بانکی، چک و نسیه با صدور خودکار سند حسابداری'}
               </span>
             </div>
@@ -1048,6 +1340,71 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </div>
             )}
 
+          {/* Purchase Warehouse Receipt Picker + Destination Warehouse Selector */}
+          {!invoiceToEdit && invoiceType === 'purchase' && (
+            <div className="p-3 bg-[#FBFBF9] border border-[#E5E5DF] rounded-xl space-y-2.5 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[#0F5C52] font-bold">
+                  <Scale className="w-4 h-4 shrink-0" />
+                  <span>مبنا قراردادن رسید انبار (توزین‌شده روی باسکول):</span>
+                </div>
+                <select
+                  value={linkedReceipt?.id || ''}
+                  onChange={(e) => handleAttachWarehouseReceipt(e.target.value)}
+                  disabled={Boolean(prefillFromReceipt)}
+                  className="bg-white border border-[#C6E2DC] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#171717] outline-hidden focus:border-[#0F5C52] sm:min-w-[290px]"
+                >
+                  <option value="">-- بدون رسید انبار (خرید مستقیم) --</option>
+                  {warehouseReceipts
+                    .filter((r) => r.status === 'open' && r.items.length > 0)
+                    .map((r) => {
+                      const wt = r.items.reduce((s, i) => s + (Number(i.weightKg) || 0), 0);
+                      return (
+                        <option key={r.id} value={r.id}>
+                          رسید #{r.receiptNumber} — {r.warehousePath} ({r.items.length} قلم /{' '}
+                          {wt.toFixed(2)} کیلوگرم)
+                        </option>
+                      );
+                    })}
+                </select>
+              </div>
+
+              {!linkedReceipt && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#EFEFEA]">
+                  <div className="flex items-center gap-1.5 text-[11px] text-[#5C5C57]">
+                    <WarehouseIcon className="w-3.5 h-3.5 text-[#0F5C52] shrink-0" />
+                    {(settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true) ? (
+                      <span>
+                        {(settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true)
+                          ? 'خرید مستقیم فقط برای «نخ» مجاز است؛ برای پارچه ابتدا در بخش رسید انبار و باسکول توزین کنید (قابل تغییر در تنظیمات شرکت).'
+                          : 'طبق تنظیمات شرکت، تمام خریدها باید از روی رسید انبار ثبت شوند.'}
+                      </span>
+                    ) : (
+                      <span>
+                        در خرید مستقیم، به ازای هر ردیف پارچه به‌صورت خودکار ۱ لیبل QR صادر می‌شود.
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[11px] font-bold text-[#171717]">انبار مقصد:</span>
+                    <select
+                      value={selectedWarehouseId}
+                      onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                      className="bg-white border border-[#D4D4CC] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#171717] outline-hidden focus:border-[#0F5C52]"
+                    >
+                      {flatWarehouses.map(({ node, depth }) => (
+                        <option key={node.id} value={node.id}>
+                          {'— '.repeat(depth)}
+                          {node.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* SECTION 1: Top Header Info (Type, Number, Date, Customer) */}
           <div className={`${mobileTab === 'info' ? 'block' : 'hidden sm:block'}`}>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
@@ -1086,15 +1443,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               {/* Date */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">تاریخ فاکتور (شمسی)</label>
-                <input
-                  type="text"
+                <ShamsiDateInput
                   id="input-invoice-date"
                   value={date}
-                  onFocus={handleInputFocus}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={setDate}
                   onKeyDown={(e) => handleKeyDown(e, 'select-invoice-contact')}
-                  placeholder="1403/05/20"
-                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold focus:border-indigo-500 outline-hidden text-center"
+                  placeholder="1405/01/01"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold focus:border-indigo-500 outline-hidden text-center tabular-nums"
                   required
                 />
               </div>
@@ -1193,71 +1548,155 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </div>
             </div>
 
-            {/* Quick Product Inline Drawer */}
+            {/* Quick Product Inline Drawer (Selectable Units — No Free-Text Unit Typing) */}
             {showQuickProduct && (
-              <div className="bg-amber-50/90 p-3 rounded-xl border border-amber-300 flex flex-wrap items-end gap-2.5 text-xs animate-in fade-in">
-                <div className="flex-1 min-w-[180px]">
-                  <label className="block text-[10px] font-bold text-amber-900 mb-1">نام کالای جدید:</label>
-                  <input
-                    type="text"
-                    placeholder="مثال: هارد اکسترنال ۱ ترابایت..."
-                    value={quickProductTitle}
-                    onChange={(e) => setQuickProductTitle(e.target.value)}
-                    className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs outline-hidden focus:border-amber-600"
-                  />
+              <div className="bg-amber-50/90 p-3 rounded-xl border border-amber-300 space-y-2.5 text-xs animate-in fade-in">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-amber-900 ml-1">نوع کالا:</span>
+                  {(
+                    [
+                      { id: 'fabric', label: 'پارچه (کیلوگرم + طاقه/کامپکت)' },
+                      { id: 'yarn', label: 'نخ (کیلوگرم + کارتن)' },
+                      { id: 'other', label: 'سایر کالاها' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setQuickProductKind(opt.id);
+                        if (opt.id === 'fabric') {
+                          setQuickProductUnit('کیلوگرم');
+                          setQuickProductSecondaryUnit('طاقه');
+                        } else if (opt.id === 'yarn') {
+                          setQuickProductUnit(YARN_PRIMARY_UNIT);
+                          setQuickProductSecondaryUnit(YARN_SECONDARY_UNIT);
+                        } else {
+                          setQuickProductUnit('عدد');
+                          setQuickProductSecondaryUnit('');
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                        quickProductKind === opt.id
+                          ? 'bg-[#0F5C52] text-white border-[#0F5C52]'
+                          : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
-                <div className="w-20">
-                  <label className="block text-[10px] font-bold text-amber-900 mb-1">واحد:</label>
-                  <input
-                    type="text"
-                    value={quickProductUnit}
-                    onChange={(e) => setQuickProductUnit(e.target.value)}
-                    className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs text-center outline-hidden"
-                  />
+
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <div className="flex-1 min-w-[180px]">
+                    <label className="block text-[10px] font-bold text-amber-900 mb-1">نام کالای جدید:</label>
+                    <input
+                      type="text"
+                      placeholder={
+                        quickProductKind === 'fabric'
+                          ? 'مثال: پارچه دورس سه‌نخ ملانژ...'
+                          : quickProductKind === 'yarn'
+                          ? 'مثال: نخ پنبه ۳۰/۱ شانه...'
+                          : 'نام کالا...'
+                      }
+                      value={quickProductTitle}
+                      onChange={(e) => setQuickProductTitle(e.target.value)}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs outline-hidden focus:border-amber-600"
+                    />
+                  </div>
+
+                  {quickProductKind === 'fabric' && (
+                    <div className="w-36">
+                      <label className="block text-[10px] font-bold text-amber-900 mb-1">
+                        بسته‌بندی (کیلوگرم +):
+                      </label>
+                      <div className="grid grid-cols-2 gap-1 bg-white p-0.5 rounded-lg border border-amber-300">
+                        {FABRIC_SECONDARY_UNITS.map((u) => (
+                          <button
+                            key={u}
+                            type="button"
+                            onClick={() => setQuickProductSecondaryUnit(u)}
+                            className={`py-1 rounded text-[11px] font-bold transition ${
+                              quickProductSecondaryUnit === u
+                                ? 'bg-[#0F5C52] text-white'
+                                : 'text-amber-900 hover:bg-amber-50'
+                            }`}
+                          >
+                            {u}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {quickProductKind === 'yarn' && (
+                    <div className="px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-[11px] font-bold text-[#0F5C52]">
+                      واحد: کیلوگرم / کارتن
+                    </div>
+                  )}
+
+                  {quickProductKind === 'other' && (
+                    <div className="w-28">
+                      <label className="block text-[10px] font-bold text-amber-900 mb-1">واحد:</label>
+                      <select
+                        value={quickProductUnit}
+                        onChange={(e) => setQuickProductUnit(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-bold outline-hidden"
+                      >
+                        {GENERAL_SELECTABLE_UNITS.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="w-28">
+                    <label className="block text-[10px] font-bold text-amber-900 mb-1">قیمت خرید ({settings.currency}):</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      value={formatNumberWithCommas(quickProductBuyPrice, true)}
+                      placeholder="0"
+                      onChange={(e) => setQuickProductBuyPrice(parseNumberFromInput(e.target.value))}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-left outline-hidden"
+                    />
+                  </div>
+                  <div className="w-28">
+                    <label className="block text-[10px] font-bold text-amber-900 mb-1">قیمت فروش ({settings.currency}):</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      value={formatNumberWithCommas(quickProductSalePrice, true)}
+                      placeholder="0"
+                      onChange={(e) => setQuickProductSalePrice(parseNumberFromInput(e.target.value))}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-left outline-hidden"
+                    />
+                  </div>
+                  <div className="w-24">
+                    <label className="block text-[10px] font-bold text-amber-900 mb-1">اول دوره:</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      dir="ltr"
+                      value={quickProductInitialStock || ''}
+                      placeholder="0"
+                      onChange={(e) => setQuickProductInitialStock(parseFloat(e.target.value) || 0)}
+                      className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-mono text-center font-bold outline-hidden"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddQuickProduct}
+                    className="bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
+                  >
+                    ثبت در انبار و افزودن به فاکتور
+                  </button>
                 </div>
-                <div className="w-28">
-                  <label className="block text-[10px] font-bold text-amber-900 mb-1">قیمت خرید ({settings.currency}):</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={formatNumberWithCommas(quickProductBuyPrice, true)}
-                    placeholder="0"
-                    onChange={(e) => setQuickProductBuyPrice(parseNumberFromInput(e.target.value))}
-                    className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-left outline-hidden"
-                  />
-                </div>
-                <div className="w-28">
-                  <label className="block text-[10px] font-bold text-amber-900 mb-1">قیمت فروش ({settings.currency}):</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={formatNumberWithCommas(quickProductSalePrice, true)}
-                    placeholder="0"
-                    onChange={(e) => setQuickProductSalePrice(parseNumberFromInput(e.target.value))}
-                    className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-left outline-hidden"
-                  />
-                </div>
-                <div className="w-24">
-                  <label className="block text-[10px] font-bold text-amber-900 mb-1">اول دوره:</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    dir="ltr"
-                    value={formatNumberWithCommas(quickProductInitialStock, true)}
-                    placeholder="0"
-                    onChange={(e) => setQuickProductInitialStock(parseNumberFromInput(e.target.value))}
-                    className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-xs font-mono text-center font-bold outline-hidden"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAddQuickProduct}
-                  className="bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition shadow-xs"
-                >
-                  ثبت در انبار و افزودن به فاکتور
-                </button>
               </div>
             )}
 
@@ -1278,7 +1717,18 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {items.map((row, idx) => (
+                  {items.map((row, idx) => {
+                    const matchedProduct = products.find((p) => p.id === row.productId);
+                    const showDirectRollControls =
+                      !invoiceToEdit &&
+                      invoiceType === 'purchase' &&
+                      !linkedReceipt &&
+                      Boolean(row.productId || row.productTitle.trim()) &&
+                      !isYarnProduct(matchedProduct || { title: row.productTitle, unit: row.unit });
+                    const rowPkg = row.fabricDetails?.packageType || 'طاقه';
+                    const rowColor = row.fabricDetails?.colors?.[0] || 'خام';
+
+                    return (
                     <tr key={row.id} className="hover:bg-slate-50/80 transition">
                       <td className="py-2 px-2 text-center text-slate-400 font-mono font-bold">{idx + 1}</td>
                       <td className="py-2 px-2">
@@ -1293,10 +1743,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                           onChange={(pId, pObj, customTitle) => {
                             if (pObj) {
                               updateItemField(idx, 'productId', pObj.id);
-                              updateItemField(idx, 'productTitle', pObj.title);
-                              updateItemField(idx, 'unit', pObj.unit || 'عدد');
-                              const price = isPurchaseMode ? pObj.buyPrice : pObj.salePrice;
-                              updateItemField(idx, 'unitPrice', price);
                             } else {
                               updateItemField(idx, 'productId', pId || '');
                               updateItemField(idx, 'productTitle', customTitle !== undefined ? customTitle : '');
@@ -1313,27 +1759,76 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                           }}
                           onKeyDown={(e) => handleKeyDown(e, `input-item-${idx}-qty`)}
                         />
+                        {showDirectRollControls && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC] font-semibold">
+                              <QrCode className="w-3 h-3" />
+                              ۱ لیبل QR برای این ردیف
+                            </span>
+                            <div className="inline-flex rounded border border-[#D4D4CC] overflow-hidden bg-white">
+                              {FABRIC_SECONDARY_UNITS.map((pkg) => (
+                                <button
+                                  key={pkg}
+                                  type="button"
+                                  onClick={() => updateItemFabricMeta(idx, { packageType: pkg })}
+                                  className={`px-1.5 py-0.5 font-bold transition ${
+                                    rowPkg === pkg
+                                      ? 'bg-[#0F5C52] text-white'
+                                      : 'text-[#5C5C57] hover:bg-[#F7F7F5]'
+                                  }`}
+                                >
+                                  {pkg}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="text"
+                              value={rowColor}
+                              onChange={(e) => updateItemFabricMeta(idx, { color: e.target.value })}
+                              placeholder="رنگ..."
+                              className="w-20 bg-white border border-[#D4D4CC] rounded px-1.5 py-0.5 text-[10px] outline-hidden focus:border-[#0F5C52]"
+                            />
+                          </div>
+                        )}
+                        {row.description && linkedReceipt && (
+                          <div className="mt-1 text-[10px] text-[#0F5C52] font-medium">
+                            {row.description}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2 px-2">
+                        {matchedProduct && getProductKind(matchedProduct) !== 'other' ? (
+                          <div className="text-center text-[11px] font-bold text-[#0F5C52] bg-[#ECF5F3] border border-[#C6E2DC] rounded px-1.5 py-1">
+                            {row.unit || 'کیلوگرم'}
+                          </div>
+                        ) : (
+                          <select
+                            id={`input-item-${idx}-unit`}
+                            value={row.unit || 'کیلوگرم'}
+                            onChange={(e) => updateItemField(idx, 'unit', e.target.value)}
+                            onKeyDown={(e) => handleKeyDown(e, `input-item-${idx}-qty`)}
+                            className="w-full text-center border border-slate-200 rounded px-1 py-1 text-xs outline-hidden bg-white"
+                          >
+                            {Array.from(new Set([...GENERAL_SELECTABLE_UNITS, row.unit || 'کیلوگرم'])).map(
+                              (u) => (
+                                <option key={u} value={u}>
+                                  {u}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        )}
                       </td>
                       <td className="py-2 px-2">
                         <input
-                          type="text"
-                          id={`input-item-${idx}-unit`}
-                          value={row.unit}
-                          onFocus={handleInputFocus}
-                          onChange={(e) => updateItemField(idx, 'unit', e.target.value)}
-                          onKeyDown={(e) => handleKeyDown(e, `input-item-${idx}-qty`)}
-                          className="w-full text-center border border-slate-200 rounded px-1 py-1 text-xs outline-hidden"
-                        />
-                      </td>
-                      <td className="py-2 px-2">
-                        <input
-                          type="text"
-                          inputMode="numeric"
+                          type="number"
+                          step="0.01"
+                          min="0"
                           dir="ltr"
                           id={`input-item-${idx}-qty`}
-                          value={formatNumberWithCommas(row.quantity)}
+                          value={row.quantity}
                           onFocus={handleInputFocus}
-                          onChange={(e) => updateItemField(idx, 'quantity', parseNumberFromInput(e.target.value))}
+                          onChange={(e) => updateItemField(idx, 'quantity', parseFloat(e.target.value) || 0)}
                           onKeyDown={(e) => handleKeyDown(e, `input-item-${idx}-price`)}
                           className="w-full text-center border border-slate-300 focus:border-indigo-500 rounded px-1 py-1 text-xs font-mono font-bold outline-hidden bg-white"
                           required
@@ -1393,14 +1888,26 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile Touch Cards View */}
             <div className="md:hidden space-y-2.5">
-              {items.map((row, idx) => (
+              {items.map((row, idx) => {
+                const matchedProduct = products.find((p) => p.id === row.productId);
+                const showDirectRollControls =
+                  !invoiceToEdit &&
+                  invoiceType === 'purchase' &&
+                  !linkedReceipt &&
+                  Boolean(row.productId || row.productTitle.trim()) &&
+                  !isYarnProduct(matchedProduct || { title: row.productTitle, unit: row.unit });
+                const rowPkg = row.fabricDetails?.packageType || 'طاقه';
+                const rowColor = row.fabricDetails?.colors?.[0] || 'خام';
+
+                return (
                 <div key={row.id} className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2 text-xs">
                   <div className="flex items-center justify-between font-bold text-slate-800">
                     <span className="flex items-center gap-1.5">
@@ -1432,10 +1939,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       onChange={(pId, pObj, customTitle) => {
                         if (pObj) {
                           updateItemField(idx, 'productId', pObj.id);
-                          updateItemField(idx, 'productTitle', pObj.title);
-                          updateItemField(idx, 'unit', pObj.unit || 'عدد');
-                          const price = isPurchaseMode ? pObj.buyPrice : pObj.salePrice;
-                          updateItemField(idx, 'unitPrice', price);
                         } else {
                           updateItemField(idx, 'productId', pId || '');
                           updateItemField(idx, 'productTitle', customTitle !== undefined ? customTitle : '');
@@ -1452,19 +1955,49 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       }}
                       onKeyDown={(e) => handleKeyDown(e, `input-item-mobile-${idx}-qty`)}
                     />
+                    {showDirectRollControls && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC] font-semibold">
+                          <QrCode className="w-3 h-3" />
+                          ۱ لیبل QR
+                        </span>
+                        <div className="inline-flex rounded border border-[#D4D4CC] overflow-hidden bg-white">
+                          {FABRIC_SECONDARY_UNITS.map((pkg) => (
+                            <button
+                              key={pkg}
+                              type="button"
+                              onClick={() => updateItemFabricMeta(idx, { packageType: pkg })}
+                              className={`px-2 py-1 font-bold transition ${
+                                rowPkg === pkg ? 'bg-[#0F5C52] text-white' : 'text-[#5C5C57]'
+                              }`}
+                            >
+                              {pkg}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={rowColor}
+                          onChange={(e) => updateItemFabricMeta(idx, { color: e.target.value })}
+                          placeholder="رنگ..."
+                          className="w-24 bg-white border border-[#D4D4CC] rounded px-2 py-1 text-[11px] outline-hidden"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-[11px] text-slate-600 font-bold block mb-0.5">تعداد ({row.unit}):</label>
+                      <label className="text-[11px] text-slate-600 font-bold block mb-0.5">وزن / تعداد ({row.unit}):</label>
                       <input
-                        type="text"
-                        inputMode="numeric"
+                        type="number"
+                        step="0.01"
+                        min="0"
                         dir="ltr"
                         id={`input-item-mobile-${idx}-qty`}
-                        value={formatNumberWithCommas(row.quantity)}
+                        value={row.quantity}
                         onFocus={handleInputFocus}
-                        onChange={(e) => updateItemField(idx, 'quantity', parseNumberFromInput(e.target.value))}
+                        onChange={(e) => updateItemField(idx, 'quantity', parseFloat(e.target.value) || 0)}
                         onKeyDown={(e) => handleKeyDown(e, `input-item-mobile-${idx}-price`)}
                         className="w-full bg-white border border-slate-300 rounded-lg p-2 text-xs font-mono font-bold text-center"
                       />
@@ -1495,7 +2028,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     </span>
                   </div>
                 </div>
-              ))}
+              );
+              })}
             </div>
           </div>
 

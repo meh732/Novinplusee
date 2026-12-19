@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   MessageSquare,
+  Layers,
 } from 'lucide-react';
 import { toPersianDigits } from '../../utils/dateUtils';
 import { useAuth } from '../../context/AuthContext';
@@ -37,9 +38,29 @@ export type NavTab =
   | 'warehouses'
   | 'expenses'
   | 'reports'
+  | 'weaving'
   | 'chat'
   | 'settings'
   | 'users_audit';
+
+export const SIDEBAR_NAV_ORDER: NavTab[] = [
+  'dashboard',
+  'finance',
+  'invoices',
+  'warehouses',
+  'cheques',
+  'vouchers',
+  'expenses',
+  'banks',
+  'contacts',
+  'products',
+  'accounts',
+  'reports',
+  'weaving',
+  'chat',
+  'users_audit',
+  'settings',
+];
 
 export const NAV_TAB_LABELS: Record<NavTab, string> = {
   dashboard: 'داشبورد',
@@ -54,6 +75,7 @@ export const NAV_TAB_LABELS: Record<NavTab, string> = {
   warehouses: 'انبارداری و حواله',
   expenses: 'هزینه‌ها',
   reports: 'گزارش‌ها و ترازها',
+  weaving: 'مدیریت نخ و بافندگی',
   chat: 'گفتگوی داخلی',
   settings: 'تنظیمات',
   users_audit: 'کاربران و عملکرد',
@@ -62,6 +84,7 @@ export const NAV_TAB_LABELS: Record<NavTab, string> = {
 export function navTabToSectionKey(tab: NavTab): AppSectionKey {
   if (tab === 'finance') return 'financial_ops';
   if (tab === 'vouchers' || tab === 'accounts' || tab === 'cheques') return 'accounting';
+  if (tab === 'weaving') return 'reports';
   if (tab === 'chat') return 'dashboard';
   return tab;
 }
@@ -153,6 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         { id: 'products', title: 'کالا و خدمات', icon: Package, count: productsCount },
         { id: 'accounts', title: 'کدینگ سرفصل‌ها', icon: Network },
         { id: 'reports', title: 'گزارش‌ها و ترازها', icon: BarChart3 },
+        { id: 'weaving', title: 'مدیریت نخ و بافندگی', icon: Layers },
         {
           id: 'chat',
           title: 'گفتگوی داخلی',
@@ -218,8 +242,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Compact Grouped Navigation */}
-        <nav className="flex-1 py-2 px-2 space-y-2.5 overflow-y-auto">
+        {/* Compact Grouped Navigation (ArrowUp/ArrowDown keyboard-friendly) */}
+        <nav
+          className="flex-1 py-2 px-2 space-y-2.5 overflow-y-auto"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+            const buttons = Array.from(
+              e.currentTarget.querySelectorAll('button[id^="nav-tab-"]')
+            ) as HTMLButtonElement[];
+            if (buttons.length === 0) return;
+            const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (currentIdx === -1) return;
+            e.preventDefault();
+            let nextIdx = currentIdx;
+            if (e.key === 'ArrowDown') nextIdx = (currentIdx + 1) % buttons.length;
+            else if (e.key === 'ArrowUp') nextIdx = (currentIdx - 1 + buttons.length) % buttons.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = buttons.length - 1;
+            buttons[nextIdx]?.focus();
+          }}
+        >
           {groups.map((group) => (
             <div key={group.label}>
               <div className="px-2 mb-0.5 text-[10px] font-medium text-[#8A8A82]">

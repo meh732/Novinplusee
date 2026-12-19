@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { ChequeRecord } from '../../types/accounting';
+import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
   getCurrentShamsiDate,
   gregorianToJalali,
@@ -376,13 +377,11 @@ export const ChequeModal: React.FC<ChequeModalProps> = ({
                   ))}
                 </div>
               </div>
-              <input
-                type="text"
-                dir="ltr"
+              <ShamsiDateInput
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
+                onChange={setDueDate}
                 placeholder="1405/03/15"
-                className="w-full px-3.5 py-2.5 bg-[#FBFBF9] border border-[#DCDBD4] rounded-xl text-sm font-bold text-[#171717] tabular-nums text-left focus:bg-white focus:border-[#0F5C52] focus:outline-none"
+                className="w-full px-3.5 py-2.5 bg-[#FBFBF9] border border-[#DCDBD4] rounded-xl text-sm font-bold font-mono text-[#171717] tabular-nums text-center focus:bg-white focus:border-[#0F5C52] focus:outline-none"
                 required
               />
             </div>
@@ -565,13 +564,11 @@ export const ChequeModal: React.FC<ChequeModalProps> = ({
               <label className="block text-xs font-semibold text-[#2E2E2B] mb-1.5">
                 تاریخ ثبت / صدور چک
               </label>
-              <input
-                type="text"
-                dir="ltr"
+              <ShamsiDateInput
                 value={issueDate}
-                onChange={(e) => setIssueDate(e.target.value)}
+                onChange={setIssueDate}
                 placeholder="1405/01/15"
-                className="w-full px-3 py-2 bg-[#FBFBF9] border border-[#DCDBD4] rounded-xl text-xs sm:text-sm font-mono tabular-nums text-left focus:bg-white focus:border-[#0F5C52] focus:outline-none"
+                className="w-full px-3 py-2 bg-[#FBFBF9] border border-[#DCDBD4] rounded-xl text-xs sm:text-sm font-mono tabular-nums text-center focus:bg-white focus:border-[#0F5C52] focus:outline-none"
               />
             </div>
           </div>

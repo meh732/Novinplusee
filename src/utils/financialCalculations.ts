@@ -11,6 +11,8 @@ import {
   Warehouse,
   FabricLabel,
   DispatchOrder,
+  WarehouseReceipt,
+  WarehouseTransfer,
 } from '../types/accounting';
 import { getWarehouseFullPath } from './warehouseUtils';
 
@@ -752,16 +754,18 @@ export function calculateProductCardex(
   let invoiceAndAdjDelta = 0;
   let latestPurchasePrice = 0;
   invoices.forEach((inv) => {
-    const item = inv.items.find((i) => i.productId === product.id);
-    if (!item) return;
-    if (inv.type === 'purchase' || inv.type === 'sales_return') {
-      invoiceAndAdjDelta += item.quantity;
-      if (inv.type === 'purchase' && item.unitPrice > 0) {
-        latestPurchasePrice = item.unitPrice;
+    const matchedItems = inv.items.filter((i) => i.productId === product.id);
+    if (matchedItems.length === 0) return;
+    matchedItems.forEach((item) => {
+      if (inv.type === 'purchase' || inv.type === 'sales_return') {
+        invoiceAndAdjDelta += item.quantity;
+        if (inv.type === 'purchase' && item.unitPrice > 0) {
+          latestPurchasePrice = item.unitPrice;
+        }
+      } else if (inv.type === 'sales' || inv.type === 'purchase_return') {
+        invoiceAndAdjDelta -= item.quantity;
       }
-    } else if (inv.type === 'sales' || inv.type === 'purchase_return') {
-      invoiceAndAdjDelta -= item.quantity;
-    }
+    });
   });
   (product.stockAdjustments || []).forEach((adj) => {
     invoiceAndAdjDelta += adj.diffQty;
@@ -797,88 +801,92 @@ export function calculateProductCardex(
     });
   }
 
-  // 2. Purchases, Sales, and Returns
+  // 2. Purchases, Sales, and Returns (iterate ALL matching rows per invoice)
   invoices.forEach((inv) => {
-    const item = inv.items.find((i) => i.productId === product.id);
-    if (!item) return;
+    const matchedItems = inv.items.filter((i) => i.productId === product.id);
+    if (matchedItems.length === 0) return;
 
-    const fabricMeta = item.fabricDetails
-      ? `${item.fabricDetails.rollCount} طاقه/کامپکت${
-          item.fabricDetails.colors && item.fabricDetails.colors.length > 0
-            ? ` (${item.fabricDetails.colors.join('، ')})`
-            : ''
-        }${item.fabricDetails.dispatchNumber ? ` — حواله #${item.fabricDetails.dispatchNumber}` : ''}`
-      : undefined;
+    matchedItems.forEach((item, rowIdx) => {
+      const fabricMeta = item.fabricDetails
+        ? `${item.fabricDetails.rollCount} طاقه/کامپکت${
+            item.fabricDetails.colors && item.fabricDetails.colors.length > 0
+              ? ` (${item.fabricDetails.colors.join('، ')})`
+              : ''
+          }${item.fabricDetails.dispatchNumber ? ` — حواله #${item.fabricDetails.dispatchNumber}` : ''}`
+        : undefined;
 
-    if (inv.type === 'purchase') {
-      rows.push({
-        id: `inv-pur-${inv.id}`,
-        date: inv.date,
-        documentType: 'فاکتور خرید',
-        documentNumber: inv.invoiceNumber,
-        contactName: inv.contactName,
-        notes: fabricMeta || item.description,
-        inQuantity: item.quantity,
-        inUnitPrice: item.unitPrice,
-        inTotalPrice: item.quantity * item.unitPrice,
-        outQuantity: 0,
-        outUnitPrice: 0,
-        outTotalPrice: 0,
-        remainingQuantity: 0,
-        remainingValue: 0,
-      });
-    } else if (inv.type === 'sales') {
-      rows.push({
-        id: `inv-sale-${inv.id}`,
-        date: inv.date,
-        documentType: inv.dispatchNumber ? `فاکتور فروش (حواله #${inv.dispatchNumber})` : 'فاکتور فروش',
-        documentNumber: inv.invoiceNumber,
-        contactName: inv.contactName,
-        notes: fabricMeta || item.description,
-        inQuantity: 0,
-        inUnitPrice: 0,
-        inTotalPrice: 0,
-        outQuantity: item.quantity,
-        outUnitPrice: item.unitPrice,
-        outTotalPrice: item.quantity * item.unitPrice,
-        remainingQuantity: 0,
-        remainingValue: 0,
-      });
-    } else if (inv.type === 'sales_return') {
-      rows.push({
-        id: `inv-ret-sale-${inv.id}`,
-        date: inv.date,
-        documentType: 'مرجوعی از فروش',
-        documentNumber: inv.invoiceNumber,
-        contactName: inv.contactName,
-        notes: fabricMeta || item.description,
-        inQuantity: item.quantity,
-        inUnitPrice: item.unitPrice,
-        inTotalPrice: item.quantity * item.unitPrice,
-        outQuantity: 0,
-        outUnitPrice: 0,
-        outTotalPrice: 0,
-        remainingQuantity: 0,
-        remainingValue: 0,
-      });
-    } else if (inv.type === 'purchase_return') {
-      rows.push({
-        id: `inv-ret-pur-${inv.id}`,
-        date: inv.date,
-        documentType: 'مرجوعی از خرید',
-        documentNumber: inv.invoiceNumber,
-        contactName: inv.contactName,
-        notes: fabricMeta || item.description,
-        inQuantity: 0,
-        inUnitPrice: 0,
-        inTotalPrice: 0,
-        outQuantity: item.quantity,
-        outUnitPrice: item.unitPrice,
-        outTotalPrice: item.quantity * item.unitPrice,
-        remainingQuantity: 0,
-        remainingValue: 0,
-      });
-    }
+      if (inv.type === 'purchase') {
+        rows.push({
+          id: `inv-pur-${inv.id}-${rowIdx}`,
+          date: inv.date,
+          documentType: inv.warehouseReceiptNumber
+            ? `فاکتور خرید (رسید #${inv.warehouseReceiptNumber})`
+            : 'فاکتور خرید',
+          documentNumber: inv.invoiceNumber,
+          contactName: inv.contactName,
+          notes: fabricMeta || item.description,
+          inQuantity: item.quantity,
+          inUnitPrice: item.unitPrice,
+          inTotalPrice: item.quantity * item.unitPrice,
+          outQuantity: 0,
+          outUnitPrice: 0,
+          outTotalPrice: 0,
+          remainingQuantity: 0,
+          remainingValue: 0,
+        });
+      } else if (inv.type === 'sales') {
+        rows.push({
+          id: `inv-sale-${inv.id}-${rowIdx}`,
+          date: inv.date,
+          documentType: inv.dispatchNumber ? `فاکتور فروش (حواله #${inv.dispatchNumber})` : 'فاکتور فروش',
+          documentNumber: inv.invoiceNumber,
+          contactName: inv.contactName,
+          notes: fabricMeta || item.description,
+          inQuantity: 0,
+          inUnitPrice: 0,
+          inTotalPrice: 0,
+          outQuantity: item.quantity,
+          outUnitPrice: item.unitPrice,
+          outTotalPrice: item.quantity * item.unitPrice,
+          remainingQuantity: 0,
+          remainingValue: 0,
+        });
+      } else if (inv.type === 'sales_return') {
+        rows.push({
+          id: `inv-ret-sale-${inv.id}-${rowIdx}`,
+          date: inv.date,
+          documentType: 'مرجوعی از فروش',
+          documentNumber: inv.invoiceNumber,
+          contactName: inv.contactName,
+          notes: fabricMeta || item.description,
+          inQuantity: item.quantity,
+          inUnitPrice: item.unitPrice,
+          inTotalPrice: item.quantity * item.unitPrice,
+          outQuantity: 0,
+          outUnitPrice: 0,
+          outTotalPrice: 0,
+          remainingQuantity: 0,
+          remainingValue: 0,
+        });
+      } else if (inv.type === 'purchase_return') {
+        rows.push({
+          id: `inv-ret-pur-${inv.id}-${rowIdx}`,
+          date: inv.date,
+          documentType: 'مرجوعی از خرید',
+          documentNumber: inv.invoiceNumber,
+          contactName: inv.contactName,
+          notes: fabricMeta || item.description,
+          inQuantity: 0,
+          inUnitPrice: 0,
+          inTotalPrice: 0,
+          outQuantity: item.quantity,
+          outUnitPrice: item.unitPrice,
+          outTotalPrice: item.quantity * item.unitPrice,
+          remainingQuantity: 0,
+          remainingValue: 0,
+        });
+      }
+    });
   });
 
   // 3. Stocktaking Adjustments (انبارگردانی - اضافه و کسری انبار)
@@ -953,6 +961,485 @@ export function calculateProductCardex(
   };
 }
 
+export type WarehouseCardexMovementKind =
+  | 'opening'
+  | 'receipt_in'
+  | 'direct_in'
+  | 'transfer_in'
+  | 'transfer_out'
+  | 'dispatch_out'
+  | 'direct_out'
+  | 'return_in'
+  | 'return_out'
+  | 'adjustment_in'
+  | 'adjustment_out';
+
+export interface WarehouseItemCardexRow {
+  id: string;
+  date: string;
+  kind: WarehouseCardexMovementKind;
+  movementLabel: string;
+  documentRef: string;
+  warehouseId: string;
+  warehousePath: string;
+  packageSummary: string;
+  counterparty: string;
+  notes?: string;
+  inQty: number;
+  outQty: number;
+  runningBalance: number;
+  isInternalTransfer?: boolean;
+}
+
+export interface WarehouseItemCardexFilters {
+  warehouseId?: string;
+  fromDate?: string;
+  toDate?: string;
+  search?: string;
+}
+
+const resolveAllowedWarehouseIds = (
+  warehouses: Warehouse[],
+  warehouseId?: string
+): Set<string> | null => {
+  if (!warehouseId || warehouseId === 'all') return null;
+  const allowed = new Set<string>([warehouseId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    warehouses.forEach((w) => {
+      if (w.parentId && allowed.has(w.parentId) && !allowed.has(w.id)) {
+        allowed.add(w.id);
+        grew = true;
+      }
+    });
+  }
+  return allowed;
+};
+
+const formatPkgTypeFa = (pkg?: string) =>
+  pkg === 'compact'
+    ? 'کامپکت'
+    : pkg === 'roll'
+    ? 'طاقه'
+    : pkg === 'carton'
+    ? 'کارتن'
+    : pkg === 'unit'
+    ? 'واحد'
+    : pkg || 'بسته';
+
+/**
+ * Pure Physical Warehouse Item Cardex (تاریخچه دقیق ورود و خروج کالا در انبار — بدون نمایش فاکتور مالی).
+ * Combines opening balance, scale/warehouse receipts, standalone QR labels, inter-warehouse transfers
+ * (both OUT from source and IN to destination), dispatch exits, direct non-receipt/non-dispatch stock entries,
+ * and stocktaking adjustments without ever double-counting receipt-linked purchases or dispatch-linked sales.
+ */
+export function calculateWarehouseItemCardex(
+  product: Product,
+  warehouses: Warehouse[],
+  invoices: Invoice[],
+  fabricLabels: FabricLabel[],
+  dispatchOrders: DispatchOrder[],
+  warehouseReceipts: WarehouseReceipt[] = [],
+  warehouseTransfers: WarehouseTransfer[] = [],
+  filters: WarehouseItemCardexFilters = {}
+): {
+  rows: WarehouseItemCardexRow[];
+  initialStock: number;
+  totalInQty: number;
+  totalOutQty: number;
+  transferQty: number;
+  currentBalance: number;
+  inStockLabelsCount: number;
+  inStockLabelsWeight: number;
+} {
+  const defaultWhId = warehouses[0]?.id || 'wh-main';
+  const defaultWhPath = getWarehouseFullPath(defaultWhId, warehouses) || 'انبار مرکزی';
+  const allowedWhIds = resolveAllowedWarehouseIds(warehouses, filters.warehouseId);
+  const dispatchMap = new Map(dispatchOrders.map((d) => [d.id, d]));
+
+  const rawRows: WarehouseItemCardexRow[] = [];
+  const receiptLabelIds = new Set<string>();
+  const receiptLinkedInvoiceIds = new Set<string>();
+  const labelPurchaseInvoiceIds = new Set<string>();
+  const labelDispatchIds = new Set<string>();
+  let openingTrackedQty = 0;
+
+  // 1. Warehouse Receipts (Scale / Inbound Warehouse Receipts)
+  warehouseReceipts.forEach((rcp) => {
+    if (rcp.purchaseInvoiceId) receiptLinkedInvoiceIds.add(rcp.purchaseInvoiceId);
+    const whPath = rcp.warehousePath || getWarehouseFullPath(rcp.warehouseId, warehouses) || defaultWhPath;
+    rcp.items.forEach((item, idx) => {
+      if (item.productId !== product.id) return;
+      if (item.labelId) receiptLabelIds.add(item.labelId);
+      const qty = Number(item.weightKg) || 0;
+      if (qty <= 0) return;
+
+      const isOpening = rcp.entryType === 'opening';
+      if (isOpening) openingTrackedQty += qty;
+
+      const pkgFa = formatPkgTypeFa(item.packageType);
+      const pkgSummary = `${item.packageCount || 1} ${pkgFa}${item.colorName ? ` (${item.colorName})` : ''}`;
+
+      rawRows.push({
+        id: `rcp-in-${rcp.id}-${item.id || idx}`,
+        date: rcp.date || 'ابتدای دوره',
+        kind: isOpening ? 'opening' : 'receipt_in',
+        movementLabel:
+          rcp.entryType === 'production'
+            ? 'رسید انبار (ورود از تولید)'
+            : isOpening
+            ? 'رسید انبار (اول دوره)'
+            : 'رسید انبار (ورود کالا)',
+        documentRef: `رسید #${rcp.receiptNumber}${item.qrCode ? ` · ${item.qrCode}` : ''}`,
+        warehouseId: rcp.warehouseId || defaultWhId,
+        warehousePath: whPath,
+        packageSummary: pkgSummary,
+        counterparty: rcp.supplierName || 'ورود به انبار',
+        notes: [item.lotNumber ? `لات ${item.lotNumber}` : '', rcp.notes].filter(Boolean).join(' — ') || undefined,
+        inQty: qty,
+        outQty: 0,
+        runningBalance: 0,
+      });
+    });
+  });
+
+  // 2. Fabric Labels (standalone entries not already inside a WarehouseReceipt + ALL dispatch exits)
+  fabricLabels.forEach((lbl) => {
+    if (lbl.productId !== product.id) return;
+    if (lbl.purchaseInvoiceId) labelPurchaseInvoiceIds.add(lbl.purchaseInvoiceId);
+    if (lbl.dispatchOrderId) labelDispatchIds.add(lbl.dispatchOrderId);
+
+    const qty = Number(lbl.weightKg) || 0;
+    const pkgFa = formatPkgTypeFa(lbl.packageType);
+    const pkgSummary = `1 ${pkgFa}${lbl.colorName ? ` (${lbl.colorName})` : ''}`;
+
+    // Entry leg (only if not already emitted from WarehouseReceipt)
+    if (!receiptLabelIds.has(lbl.id) && qty > 0) {
+      const firstTransfer = lbl.transferHistory && lbl.transferHistory.length > 0 ? lbl.transferHistory[0] : null;
+      const originWhId = firstTransfer?.fromWarehouseId || lbl.warehouseId || defaultWhId;
+      const originWhPath =
+        firstTransfer?.fromWarehousePath ||
+        lbl.warehousePath ||
+        getWarehouseFullPath(originWhId, warehouses) ||
+        defaultWhPath;
+      const isOpening = lbl.entryType === 'opening';
+      if (isOpening) openingTrackedQty += qty;
+
+      rawRows.push({
+        id: `lbl-in-${lbl.id}`,
+        date: lbl.entryDate || 'ابتدای دوره',
+        kind: isOpening ? 'opening' : 'receipt_in',
+        movementLabel:
+          lbl.entryType === 'production'
+            ? 'ورود لیبل تولید به انبار'
+            : isOpening
+            ? 'موجودی اول دوره (لیبل)'
+            : 'ورود طاقه / لیبل به انبار',
+        documentRef: lbl.receiptNumber
+          ? `رسید #${lbl.receiptNumber} · ${lbl.qrCode}`
+          : lbl.qrCode,
+        warehouseId: originWhId,
+        warehousePath: originWhPath,
+        packageSummary: pkgSummary,
+        counterparty: lbl.supplierName || 'ورود به انبار',
+        notes: lbl.notes,
+        inQty: qty,
+        outQty: 0,
+        runningBalance: 0,
+      });
+    }
+
+    // Dispatch exit leg
+    if (lbl.status === 'dispatched' && qty > 0) {
+      const disp = lbl.dispatchOrderId ? dispatchMap.get(lbl.dispatchOrderId) : undefined;
+      const exitWhId = lbl.warehouseId || defaultWhId;
+      const exitWhPath = lbl.warehousePath || getWarehouseFullPath(exitWhId, warehouses) || defaultWhPath;
+
+      rawRows.push({
+        id: `lbl-out-${lbl.id}`,
+        date: lbl.dispatchedDate || disp?.date || lbl.entryDate,
+        kind: 'dispatch_out',
+        movementLabel: lbl.dispatchNumber
+          ? `حواله خروج / بیجک #${lbl.dispatchNumber}`
+          : disp?.dispatchNumber
+          ? `حواله خروج / بیجک #${disp.dispatchNumber}`
+          : 'خروج طاقه از انبار',
+        documentRef: lbl.qrCode,
+        warehouseId: exitWhId,
+        warehousePath: exitWhPath,
+        packageSummary: pkgSummary,
+        counterparty: lbl.dispatchedToContactName || disp?.contactName || 'خروج از انبار',
+        notes: disp?.warehouseNotes || lbl.notes,
+        inQty: 0,
+        outQty: qty,
+        runningBalance: 0,
+      });
+    }
+  });
+
+  // 3. Inter-Warehouse Transfers (OUT from source + IN to destination)
+  warehouseTransfers.forEach((tr) => {
+    const fromPath = tr.fromWarehousePath || getWarehouseFullPath(tr.fromWarehouseId, warehouses) || defaultWhPath;
+    const toPath = tr.toWarehousePath || getWarehouseFullPath(tr.toWarehouseId, warehouses) || defaultWhPath;
+    tr.items.forEach((item, idx) => {
+      if (item.productId !== product.id) return;
+      const qty = Number(item.quantity) || 0;
+      if (qty <= 0) return;
+      const pkgSummary = `${item.packageCount || 1} ${formatPkgTypeFa(item.packageType)}${
+        item.colorName ? ` (${item.colorName})` : ''
+      }`;
+      const qrText =
+        item.qrCodes && item.qrCodes.length > 0
+          ? item.qrCodes.length === 1
+            ? item.qrCodes[0]
+            : `${item.qrCodes[0]} (+${item.qrCodes.length - 1})`
+          : '';
+      const docRef = `حواله انتقال #${tr.transferNumber}${qrText ? ` · ${qrText}` : ''}`;
+
+      // Transfer OUT from source warehouse
+      rawRows.push({
+        id: `tr-out-${tr.id}-${item.id || idx}`,
+        date: tr.date,
+        kind: 'transfer_out',
+        movementLabel: 'انتقال خروجی به انبار دیگر',
+        documentRef: docRef,
+        warehouseId: tr.fromWarehouseId,
+        warehousePath: fromPath,
+        packageSummary: pkgSummary,
+        counterparty: `مقصد: ${toPath}`,
+        notes: tr.notes,
+        inQty: 0,
+        outQty: qty,
+        runningBalance: 0,
+        isInternalTransfer: true,
+      });
+
+      // Transfer IN to destination warehouse
+      rawRows.push({
+        id: `tr-in-${tr.id}-${item.id || idx}`,
+        date: tr.date,
+        kind: 'transfer_in',
+        movementLabel: 'انتقال ورودی از انبار دیگر',
+        documentRef: docRef,
+        warehouseId: tr.toWarehouseId,
+        warehousePath: toPath,
+        packageSummary: pkgSummary,
+        counterparty: `مبدا: ${fromPath}`,
+        notes: tr.notes,
+        inQty: qty,
+        outQty: 0,
+        runningBalance: 0,
+        isInternalTransfer: true,
+      });
+    });
+  });
+
+  // 4. Direct Stock Entries / Exits from non-receipt purchases (e.g., Yarn), direct sales, and returns
+  //    (Strictly physical warehouse wording — never duplicating receipt or dispatch movements!)
+  invoices.forEach((inv) => {
+    if (
+      inv.type === 'purchase' &&
+      (inv.warehouseReceiptId || receiptLinkedInvoiceIds.has(inv.id) || labelPurchaseInvoiceIds.has(inv.id))
+    ) {
+      return;
+    }
+    if (inv.type === 'sales' && inv.dispatchOrderId && labelDispatchIds.has(inv.dispatchOrderId)) {
+      return;
+    }
+
+    const whId = inv.warehouseId || defaultWhId;
+    const whPath = getWarehouseFullPath(whId, warehouses) || product.warehouseLocation || defaultWhPath;
+
+    inv.items.forEach((item, idx) => {
+      if (item.productId !== product.id) return;
+      const qty = Number(item.quantity) || 0;
+      if (qty <= 0) return;
+
+      const isIn = inv.type === 'purchase' || inv.type === 'sales_return';
+      const kind: WarehouseCardexMovementKind =
+        inv.type === 'purchase'
+          ? 'direct_in'
+          : inv.type === 'sales'
+          ? 'direct_out'
+          : inv.type === 'sales_return'
+          ? 'return_in'
+          : 'return_out';
+      const movementLabel =
+        inv.type === 'purchase'
+          ? 'ورود مستقیم به انبار'
+          : inv.type === 'sales'
+          ? 'خروج مستقیم از انبار'
+          : inv.type === 'sales_return'
+          ? 'ورود برگشتی به انبار'
+          : 'خروج برگشتی از انبار';
+      const pkgSummary = item.fabricDetails?.rollCount
+        ? `${item.fabricDetails.rollCount} ${item.fabricDetails.packageType || 'طاقه'}`
+        : product.secondaryUnit
+        ? `${item.unit || product.unit} (${product.secondaryUnit})`
+        : item.unit || product.unit;
+
+      rawRows.push({
+        id: `dir-mv-${inv.id}-${idx}`,
+        date: inv.date,
+        kind,
+        movementLabel,
+        documentRef: `${isIn ? 'ورود' : 'خروج'} #${inv.invoiceNumber}`,
+        warehouseId: whId,
+        warehousePath: whPath,
+        packageSummary: pkgSummary,
+        counterparty: inv.contactName,
+        notes: item.description || inv.notes,
+        inQty: isIn ? qty : 0,
+        outQty: !isIn ? qty : 0,
+        runningBalance: 0,
+      });
+    });
+  });
+
+  // 5. Stocktaking Adjustments
+  (product.stockAdjustments || []).forEach((adj, idx) => {
+    const diff = Number(adj.diffQty) || 0;
+    if (diff === 0) return;
+    const isIn = diff > 0;
+    rawRows.push({
+      id: `adj-kc-${adj.id || idx}`,
+      date: adj.date,
+      kind: isIn ? 'adjustment_in' : 'adjustment_out',
+      movementLabel: isIn ? 'تعدیل انبارگردانی (مازاد)' : 'تعدیل انبارگردانی (کسری)',
+      documentRef: adj.voucherNumber ? `انبارگردانی #${adj.voucherNumber}` : `ADJ-${idx + 1}`,
+      warehouseId: defaultWhId,
+      warehousePath: product.warehouseLocation || defaultWhPath,
+      packageSummary: product.unit,
+      counterparty: adj.reason || 'شمارش فیزیکی انبار',
+      notes: adj.reason,
+      inQty: isIn ? Math.abs(diff) : 0,
+      outQty: !isIn ? Math.abs(diff) : 0,
+      runningBalance: 0,
+    });
+  });
+
+  // 6. Opening stock (if explicit initialStock exceeds already-tracked opening receipts/labels)
+  const explicitInit = Number(product.initialStock) || 0;
+  const remainingOpening = Number(Math.max(0, explicitInit - openingTrackedQty).toFixed(3));
+  if (remainingOpening > 0) {
+    rawRows.push({
+      id: `init-wh-${product.id}`,
+      date: 'ابتدای دوره',
+      kind: 'opening',
+      movementLabel: 'موجودی اول دوره انبار',
+      documentRef: 'افتتاحیه',
+      warehouseId: defaultWhId,
+      warehousePath: product.warehouseLocation || defaultWhPath,
+      packageSummary: product.secondaryUnit ? `${product.unit} / ${product.secondaryUnit}` : product.unit,
+      counterparty: 'موجودی افتتاحیه',
+      inQty: remainingOpening,
+      outQty: 0,
+      runningBalance: 0,
+    });
+  }
+
+  // Filter by warehouse first (so running balance is exact for the chosen warehouse or all warehouses)
+  const whFiltered = rawRows.filter((r) => {
+    if (allowedWhIds && !allowedWhIds.has(r.warehouseId)) return false;
+    return true;
+  });
+
+  // Sort chronologically: opening first, then date asc, then IN/transfer_out order cleanly
+  const kindOrder: Record<WarehouseCardexMovementKind, number> = {
+    opening: 0,
+    receipt_in: 1,
+    direct_in: 2,
+    return_in: 3,
+    transfer_out: 4,
+    transfer_in: 5,
+    dispatch_out: 6,
+    direct_out: 7,
+    return_out: 8,
+    adjustment_in: 9,
+    adjustment_out: 10,
+  };
+
+  whFiltered.sort((a, b) => {
+    const aOpen = a.date === 'ابتدای دوره' ? 0 : 1;
+    const bOpen = b.date === 'ابتدای دوره' ? 0 : 1;
+    if (aOpen !== bOpen) return aOpen - bOpen;
+    const dCmp = a.date.localeCompare(b.date);
+    if (dCmp !== 0) return dCmp;
+    const kCmp = kindOrder[a.kind] - kindOrder[b.kind];
+    if (kCmp !== 0) return kCmp;
+    return a.id.localeCompare(b.id);
+  });
+
+  // Running physical balance
+  let running = 0;
+  const withRunning = whFiltered.map((r) => {
+    running = Number((running + r.inQty - r.outQty).toFixed(3));
+    return {
+      ...r,
+      runningBalance: running,
+    };
+  });
+
+  // Apply date & text search filters for display
+  const q = (filters.search || '').trim().toLowerCase();
+  const displayRows = withRunning.filter((r) => {
+    if (filters.fromDate && r.date !== 'ابتدای دوره' && r.date < filters.fromDate) return false;
+    if (filters.toDate && r.date !== 'ابتدای دوره' && r.date > filters.toDate) return false;
+    if (q) {
+      const hay = `${r.movementLabel} ${r.documentRef} ${r.warehousePath} ${r.packageSummary} ${r.counterparty} ${r.notes || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const isAllWarehouses = !allowedWhIds;
+  const initialStock = Number(
+    displayRows.filter((r) => r.kind === 'opening').reduce((s, r) => s + r.inQty, 0).toFixed(3)
+  );
+  const totalInQty = Number(
+    displayRows
+      .filter((r) => r.kind !== 'opening' && (!isAllWarehouses || !r.isInternalTransfer))
+      .reduce((s, r) => s + r.inQty, 0)
+      .toFixed(3)
+  );
+  const totalOutQty = Number(
+    displayRows
+      .filter((r) => !isAllWarehouses || !r.isInternalTransfer)
+      .reduce((s, r) => s + r.outQty, 0)
+      .toFixed(3)
+  );
+  const transferQty = Number(
+    displayRows
+      .filter((r) => r.kind === 'transfer_out')
+      .reduce((s, r) => s + r.outQty, 0)
+      .toFixed(3)
+  );
+  const currentBalance =
+    displayRows.length > 0 ? displayRows[displayRows.length - 1].runningBalance : 0;
+
+  const inStockLabels = fabricLabels.filter(
+    (l) =>
+      l.productId === product.id &&
+      l.status === 'in_stock' &&
+      (!allowedWhIds || allowedWhIds.has(l.warehouseId || defaultWhId))
+  );
+  const inStockLabelsWeight = Number(
+    inStockLabels.reduce((s, l) => s + (Number(l.weightKg) || 0), 0).toFixed(2)
+  );
+
+  return {
+    rows: displayRows,
+    initialStock,
+    totalInQty,
+    totalOutQty,
+    transferQty,
+    currentBalance,
+    inStockLabelsCount: inStockLabels.length,
+    inStockLabelsWeight,
+  };
+}
+
 export interface WarehouseMovementRow {
   id: string;
   date: string;
@@ -986,8 +1473,10 @@ export interface WarehouseMovementFilters {
 
 /**
  * Exact line-by-line warehouse IN/OUT movement ledger combining:
+ * - Warehouse receipts (scale & bulk)
  * - Fabric roll/compact QR label entries & warehouse dispatches (by weight & warehouse hierarchy)
- * - Direct purchase/sales/return invoice movements (not already tracked via fabric labels)
+ * - Inter-warehouse transfers (source OUT + destination IN)
+ * - Direct non-receipt/non-dispatch stock entries & exits
  * - Stocktaking adjustments
  * Supports filtering by parent warehouse (automatically includes all nested sub-warehouses), product, direction, and Shamsi date range.
  */
@@ -997,7 +1486,9 @@ export function calculateWarehouseMovements(
   invoices: Invoice[],
   fabricLabels: FabricLabel[],
   dispatchOrders: DispatchOrder[],
-  filters: WarehouseMovementFilters = {}
+  filters: WarehouseMovementFilters = {},
+  warehouseReceipts: WarehouseReceipt[] = [],
+  warehouseTransfers: WarehouseTransfer[] = []
 ): {
   rows: WarehouseMovementRow[];
   totalInQty: number;
@@ -1008,86 +1499,118 @@ export function calculateWarehouseMovements(
 } {
   const productMap = new Map(products.map((p) => [p.id, p]));
   const dispatchMap = new Map(dispatchOrders.map((d) => [d.id, d]));
+  const defaultWhId = warehouses[0]?.id || 'wh-main';
+  const defaultWhPath = getWarehouseFullPath(defaultWhId, warehouses) || 'انبار مرکزی';
 
-  // Resolve allowed warehouse IDs (selected warehouse + all nested children)
-  let allowedWarehouseIds: Set<string> | null = null;
-  if (filters.warehouseId && filters.warehouseId !== 'all') {
-    allowedWarehouseIds = new Set<string>([filters.warehouseId]);
-    let grew = true;
-    while (grew) {
-      grew = false;
-      warehouses.forEach((w) => {
-        if (w.parentId && allowedWarehouseIds!.has(w.parentId) && !allowedWarehouseIds!.has(w.id)) {
-          allowedWarehouseIds!.add(w.id);
-          grew = true;
-        }
-      });
-    }
-  }
+  const allowedWarehouseIds = resolveAllowedWarehouseIds(warehouses, filters.warehouseId);
 
   const rawRows: WarehouseMovementRow[] = [];
+  const receiptLabelIds = new Set<string>();
+  const receiptLinkedInvoiceIds = new Set<string>();
   const labelPurchaseInvoiceIds = new Set<string>();
   const labelDispatchIds = new Set<string>();
 
-  // 1. Fabric Labels (exact roll/compact entries & dispatches by warehouse, color, and weight)
+  // 1. Warehouse Receipts
+  warehouseReceipts.forEach((rcp) => {
+    if (rcp.purchaseInvoiceId) receiptLinkedInvoiceIds.add(rcp.purchaseInvoiceId);
+    const whPath = rcp.warehousePath || getWarehouseFullPath(rcp.warehouseId, warehouses) || defaultWhPath;
+    rcp.items.forEach((item, idx) => {
+      if (item.labelId) receiptLabelIds.add(item.labelId);
+      const prod = productMap.get(item.productId);
+      const qty = Number(item.weightKg) || 0;
+      if (qty <= 0) return;
+      rawRows.push({
+        id: `rcp-mv-${rcp.id}-${item.id || idx}`,
+        date: rcp.date || 'ابتدای دوره',
+        warehouseId: rcp.warehouseId || defaultWhId,
+        warehousePath: whPath,
+        productId: item.productId,
+        productCode: item.productCode || prod?.code || '-',
+        productTitle: item.productTitle || prod?.title || '-',
+        colorName: item.colorName || '-',
+        packageLabel: `${item.packageCount || 1} ${formatPkgTypeFa(item.packageType)}`,
+        qrOrRef: item.qrCode || `رسید #${rcp.receiptNumber}`,
+        documentType: `رسید انبار #${rcp.receiptNumber}`,
+        documentNumber: rcp.receiptNumber,
+        contactName: rcp.supplierName || 'ورود انبار',
+        direction: 'in',
+        unit: prod?.unit || 'کیلوگرم',
+        inQty: qty,
+        outQty: 0,
+        runningBalance: 0,
+        notes: rcp.notes,
+      });
+    });
+  });
+
+  // 2. Fabric Labels (standalone entries + all dispatch exits)
   fabricLabels.forEach((lbl) => {
     const prod = productMap.get(lbl.productId);
-    const whPath = lbl.warehousePath || getWarehouseFullPath(lbl.warehouseId, warehouses) || 'انبار مرکزی';
-    const pkgText = lbl.packageType === 'roll' ? 'طاقه' : 'کامپکت';
+    const pkgText = formatPkgTypeFa(lbl.packageType);
     const weight = Number(lbl.weightKg) || 0;
     if (lbl.purchaseInvoiceId) labelPurchaseInvoiceIds.add(lbl.purchaseInvoiceId);
     if (lbl.dispatchOrderId) labelDispatchIds.add(lbl.dispatchOrderId);
 
-    // Entry row (ورود طاقه به انبار)
-    const entryTypeLabel =
-      lbl.entryType === 'production'
-        ? 'ورود از تولید (طاقه)'
-        : lbl.entryType === 'opening'
-        ? 'موجودی اول دوره (طاقه)'
-        : lbl.entryType === 'transfer'
-        ? 'انتقال به انبار (طاقه)'
-        : 'ورود خرید به انبار (طاقه)';
+    if (!receiptLabelIds.has(lbl.id)) {
+      const firstTransfer = lbl.transferHistory && lbl.transferHistory.length > 0 ? lbl.transferHistory[0] : null;
+      const originWhId = firstTransfer?.fromWarehouseId || lbl.warehouseId || defaultWhId;
+      const originWhPath =
+        firstTransfer?.fromWarehousePath ||
+        lbl.warehousePath ||
+        getWarehouseFullPath(originWhId, warehouses) ||
+        defaultWhPath;
 
-    rawRows.push({
-      id: `lbl-in-${lbl.id}`,
-      date: lbl.entryDate || 'ابتدای دوره',
-      warehouseId: lbl.warehouseId || 'wh-main',
-      warehousePath: whPath,
-      productId: lbl.productId,
-      productCode: lbl.productCode || prod?.code || '-',
-      productTitle: lbl.productTitle || prod?.title || '-',
-      colorName: lbl.colorName || '-',
-      packageLabel: pkgText,
-      qrOrRef: lbl.qrCode,
-      documentType: entryTypeLabel,
-      documentNumber: lbl.lotNumber || lbl.qrCode,
-      contactName: lbl.supplierName || 'ورود انبار',
-      direction: 'in',
-      unit: 'کیلوگرم',
-      inQty: weight,
-      outQty: 0,
-      runningBalance: 0,
-      notes: lbl.notes,
-    });
+      const entryTypeLabel =
+        lbl.entryType === 'production'
+          ? 'ورود از تولید (طاقه)'
+          : lbl.entryType === 'opening'
+          ? 'موجودی اول دوره (طاقه)'
+          : lbl.entryType === 'transfer'
+          ? 'ورود انتقالی (طاقه)'
+          : 'ورود به انبار (لیبل)';
 
-    // Exit row if dispatched (خروج طاقه از انبار)
-    if (lbl.status === 'dispatched') {
-      const disp = lbl.dispatchOrderId ? dispatchMap.get(lbl.dispatchOrderId) : undefined;
       rawRows.push({
-        id: `lbl-out-${lbl.id}`,
-        date: lbl.dispatchedDate || disp?.date || lbl.entryDate,
-        warehouseId: lbl.warehouseId || 'wh-main',
-        warehousePath: whPath,
+        id: `lbl-in-${lbl.id}`,
+        date: lbl.entryDate || 'ابتدای دوره',
+        warehouseId: originWhId,
+        warehousePath: originWhPath,
         productId: lbl.productId,
         productCode: lbl.productCode || prod?.code || '-',
         productTitle: lbl.productTitle || prod?.title || '-',
         colorName: lbl.colorName || '-',
         packageLabel: pkgText,
         qrOrRef: lbl.qrCode,
-        documentType: disp?.finalInvoiceNumber
-          ? `خروج حواله #${disp.dispatchNumber} (فاکتور ${disp.finalInvoiceNumber})`
-          : lbl.dispatchNumber
-          ? `خروج حواله / بیجک #${lbl.dispatchNumber}`
+        documentType: entryTypeLabel,
+        documentNumber: lbl.lotNumber || lbl.qrCode,
+        contactName: lbl.supplierName || 'ورود انبار',
+        direction: 'in',
+        unit: 'کیلوگرم',
+        inQty: weight,
+        outQty: 0,
+        runningBalance: 0,
+        notes: lbl.notes,
+      });
+    }
+
+    // Exit row if dispatched
+    if (lbl.status === 'dispatched') {
+      const disp = lbl.dispatchOrderId ? dispatchMap.get(lbl.dispatchOrderId) : undefined;
+      const exitWhPath = lbl.warehousePath || getWarehouseFullPath(lbl.warehouseId, warehouses) || defaultWhPath;
+      rawRows.push({
+        id: `lbl-out-${lbl.id}`,
+        date: lbl.dispatchedDate || disp?.date || lbl.entryDate,
+        warehouseId: lbl.warehouseId || defaultWhId,
+        warehousePath: exitWhPath,
+        productId: lbl.productId,
+        productCode: lbl.productCode || prod?.code || '-',
+        productTitle: lbl.productTitle || prod?.title || '-',
+        colorName: lbl.colorName || '-',
+        packageLabel: pkgText,
+        qrOrRef: lbl.qrCode,
+        documentType: lbl.dispatchNumber
+          ? `حواله خروج / بیجک #${lbl.dispatchNumber}`
+          : disp?.dispatchNumber
+          ? `حواله خروج / بیجک #${disp.dispatchNumber}`
           : 'خروج طاقه از انبار',
         documentNumber: lbl.dispatchNumber || disp?.dispatchNumber || lbl.qrCode,
         contactName: lbl.dispatchedToContactName || disp?.contactName || 'مشتری',
@@ -1101,45 +1624,115 @@ export function calculateWarehouseMovements(
     }
   });
 
-  // 2. Direct Invoices (skip sales invoices created from dispatches & purchase invoices already logged via fabricLabels)
+  // 3. Inter-Warehouse Transfers
+  warehouseTransfers.forEach((tr) => {
+    const fromPath = tr.fromWarehousePath || getWarehouseFullPath(tr.fromWarehouseId, warehouses) || defaultWhPath;
+    const toPath = tr.toWarehousePath || getWarehouseFullPath(tr.toWarehouseId, warehouses) || defaultWhPath;
+    tr.items.forEach((item, idx) => {
+      const prod = productMap.get(item.productId);
+      const qty = Number(item.quantity) || 0;
+      if (qty <= 0) return;
+      const pkgText = `${item.packageCount || 1} ${formatPkgTypeFa(item.packageType)}`;
+      const qrText =
+        item.qrCodes && item.qrCodes.length > 0
+          ? item.qrCodes.length === 1
+            ? item.qrCodes[0]
+            : `${item.qrCodes[0]} (+${item.qrCodes.length - 1})`
+          : `انتقال #${tr.transferNumber}`;
+
+      rawRows.push({
+        id: `tr-mv-out-${tr.id}-${item.id || idx}`,
+        date: tr.date,
+        warehouseId: tr.fromWarehouseId,
+        warehousePath: fromPath,
+        productId: item.productId,
+        productCode: item.productCode || prod?.code || '-',
+        productTitle: item.productTitle || prod?.title || '-',
+        colorName: item.colorName || '-',
+        packageLabel: pkgText,
+        qrOrRef: qrText,
+        documentType: `حواله انتقال خروجی #${tr.transferNumber}`,
+        documentNumber: tr.transferNumber,
+        contactName: `مقصد: ${toPath}`,
+        direction: 'out',
+        unit: item.unit || prod?.unit || 'کیلوگرم',
+        inQty: 0,
+        outQty: qty,
+        runningBalance: 0,
+        notes: tr.notes,
+      });
+
+      rawRows.push({
+        id: `tr-mv-in-${tr.id}-${item.id || idx}`,
+        date: tr.date,
+        warehouseId: tr.toWarehouseId,
+        warehousePath: toPath,
+        productId: item.productId,
+        productCode: item.productCode || prod?.code || '-',
+        productTitle: item.productTitle || prod?.title || '-',
+        colorName: item.colorName || '-',
+        packageLabel: pkgText,
+        qrOrRef: qrText,
+        documentType: `حواله انتقال ورودی #${tr.transferNumber}`,
+        documentNumber: tr.transferNumber,
+        contactName: `مبدا: ${fromPath}`,
+        direction: 'in',
+        unit: item.unit || prod?.unit || 'کیلوگرم',
+        inQty: qty,
+        outQty: 0,
+        runningBalance: 0,
+        notes: tr.notes,
+      });
+    });
+  });
+
+  // 4. Direct Stock Entries/Exits (skip invoices already tracked via receipts, fabricLabels, or dispatches)
   invoices.forEach((inv) => {
     if (inv.type === 'sales' && inv.dispatchOrderId && labelDispatchIds.has(inv.dispatchOrderId)) {
       return;
     }
-    if (inv.type === 'purchase' && labelPurchaseInvoiceIds.has(inv.id)) {
+    if (
+      inv.type === 'purchase' &&
+      (inv.warehouseReceiptId || receiptLinkedInvoiceIds.has(inv.id) || labelPurchaseInvoiceIds.has(inv.id))
+    ) {
       return;
     }
+
+    const whId = inv.warehouseId || defaultWhId;
+    const whPath = getWarehouseFullPath(whId, warehouses) || defaultWhPath;
 
     inv.items.forEach((item, idx) => {
       const prod = productMap.get(item.productId);
       const isIn = inv.type === 'purchase' || inv.type === 'sales_return';
       const docType =
         inv.type === 'purchase'
-          ? 'ورود فاکتور خرید'
+          ? 'ورود مستقیم به انبار'
           : inv.type === 'sales'
-          ? 'خروج فاکتور فروش'
+          ? 'خروج مستقیم از انبار'
           : inv.type === 'sales_return'
-          ? 'ورود مرجوعی فروش'
-          : 'خروج مرجوعی خرید';
+          ? 'ورود برگشتی به انبار'
+          : 'خروج برگشتی از انبار';
 
       rawRows.push({
         id: `inv-mv-${inv.id}-${idx}`,
         date: inv.date,
-        warehouseId: 'wh-general',
-        warehousePath: prod?.warehouseLocation || 'انبار عمومی / فاکتور',
+        warehouseId: whId,
+        warehousePath: prod?.warehouseLocation || whPath,
         productId: item.productId,
         productCode: item.productCode || prod?.code || '-',
         productTitle: item.productTitle || prod?.title || '-',
         colorName: item.fabricDetails?.colors?.join('، ') || '-',
         packageLabel: item.fabricDetails?.rollCount
-          ? `${item.fabricDetails.rollCount} طاقه`
-          : item.unit || prod?.unit || 'عدد',
-        qrOrRef: inv.dispatchNumber ? `حواله #${inv.dispatchNumber}` : `فاکتور ${inv.invoiceNumber}`,
+          ? `${item.fabricDetails.rollCount} ${item.fabricDetails.packageType || 'طاقه'}`
+          : prod?.secondaryUnit
+          ? `${item.unit || prod.unit} / ${prod.secondaryUnit}`
+          : item.unit || prod?.unit || 'کیلوگرم',
+        qrOrRef: inv.dispatchNumber ? `حواله #${inv.dispatchNumber}` : `برگ #${inv.invoiceNumber}`,
         documentType: docType,
         documentNumber: inv.invoiceNumber,
         contactName: inv.contactName,
         direction: isIn ? 'in' : 'out',
-        unit: item.unit || prod?.unit || 'عدد',
+        unit: item.unit || prod?.unit || 'کیلوگرم',
         inQty: isIn ? Number(item.quantity) || 0 : 0,
         outQty: !isIn ? Number(item.quantity) || 0 : 0,
         runningBalance: 0,
@@ -1148,7 +1741,7 @@ export function calculateWarehouseMovements(
     });
   });
 
-  // 3. Stocktaking Adjustments
+  // 5. Stocktaking Adjustments
   products.forEach((prod) => {
     (prod.stockAdjustments || []).forEach((adj, idx) => {
       const diff = Number(adj.diffQty) || 0;
@@ -1157,14 +1750,14 @@ export function calculateWarehouseMovements(
       rawRows.push({
         id: `adj-mv-${prod.id}-${adj.id || idx}`,
         date: adj.date,
-        warehouseId: 'wh-general',
-        warehousePath: prod.warehouseLocation || 'انبار عمومی',
+        warehouseId: defaultWhId,
+        warehousePath: prod.warehouseLocation || defaultWhPath,
         productId: prod.id,
         productCode: prod.code,
         productTitle: prod.title,
         colorName: '-',
         packageLabel: prod.unit,
-        qrOrRef: adj.voucherNumber ? `سند ${adj.voucherNumber}` : 'تعدیل انبارگردانی',
+        qrOrRef: adj.voucherNumber ? `انبارگردانی #${adj.voucherNumber}` : 'تعدیل انبارگردانی',
         documentType: isIn ? 'ورود مازاد انبارگردانی' : 'خروج کسری انبارگردانی',
         documentNumber: adj.voucherNumber || `ADJ-${idx + 1}`,
         contactName: adj.reason || 'شمارش فیزیکی',
