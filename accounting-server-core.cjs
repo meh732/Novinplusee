@@ -173,36 +173,45 @@ function verifyOfflineLicenseKeyServer(rawLicenseKey, currentDeviceId) {
   }
 }
 
-function buildLicenseStatusPayload(serverLicenseState) {
-  const srvId = serverLicenseState.serverDeviceId;
-  if (serverLicenseState.activated) {
-    const targetId = serverLicenseState.activatedDeviceId || srvId;
-    if (serverLicenseState.licenseKey && serverLicenseState.licenseKey.startsWith('MEH1-')) {
-      const verified = verifyOfflineLicenseKeyServer(serverLicenseState.licenseKey, targetId);
-      if (verified.valid) {
-        return {
-          activated: true,
-          serverDeviceId: srvId,
-          activatedDeviceId: targetId,
-          licenseKey: serverLicenseState.licenseKey,
-          licenseInfo: verified,
-        };
-      }
+function buildLicenseStatusPayload(serverLicenseState, allowPreviewShortcut = false) {
+  const srvId = normalizeDeviceId(serverLicenseState?.serverDeviceId || '');
+  const rawKey = String(serverLicenseState?.licenseKey || '').trim().toUpperCase().replace(/\s+/g, '');
+
+  if (serverLicenseState?.activated && rawKey.startsWith('MEH1-')) {
+    const verified = verifyOfflineLicenseKeyServer(rawKey, srvId);
+    if (verified.valid) {
+      return {
+        activated: true,
+        serverDeviceId: srvId,
+        activatedDeviceId: srvId,
+        licenseKey: rawKey,
+        licenseInfo: verified,
+      };
     }
+  }
+
+  // Only AI Studio preview container (.run.app) may use SERVER-ACTIVATED preview shortcut
+  if (
+    allowPreviewShortcut &&
+    serverLicenseState?.activated &&
+    rawKey === 'SERVER-ACTIVATED'
+  ) {
+    const targetId = normalizeDeviceId(serverLicenseState.activatedDeviceId || srvId);
     return {
       activated: true,
       serverDeviceId: srvId,
       activatedDeviceId: targetId,
-      licenseKey: serverLicenseState.licenseKey || 'SERVER-ACTIVATED',
+      licenseKey: 'SERVER-ACTIVATED',
       licenseInfo: {
         valid: true,
         deviceId: targetId,
         expiryCode: 'PERM',
         isPermanent: true,
-        expiresAtLabel: 'لایسنس دائمی سرور مرکزی (شبکه)',
+        expiresAtLabel: 'فعال‌شده در محیط پیش‌نمایش',
       },
     };
   }
+
   return {
     activated: false,
     serverDeviceId: srvId,
@@ -404,6 +413,47 @@ async function setupAccountingServerCore(app, options = {}) {
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+  // ==================== Server-Authoritative License Gate (Production) ====================
+  let cachedLicenseGate = { checkedAt: 0, activated: false };
+  function invalidateLicenseGateCache() {
+    cachedLicenseGate = { checkedAt: 0, activated: false };
+  }
+  async function isServerCryptographicallyLicensed() {
+    if (isAiStudioRuntime) return true;
+    const now = Date.now();
+    if (now - cachedLicenseGate.checkedAt < 3000) {
+      return cachedLicenseGate.activated;
+    }
+    const lic = await pgEngine.getLicenseRecord();
+    const payload = buildLicenseStatusPayload(lic, false);
+    cachedLicenseGate = { checkedAt: now, activated: Boolean(payload.activated) };
+    return cachedLicenseGate.activated;
+  }
+
+  app.use(async (req, res, next) => {
+    if (!req.path.startsWith('/api/')) return next();
+    if (req.path === '/api/health' || req.path === '/api/license') return next();
+    if (isAiStudioRuntime) return next();
+    try {
+      const ok = await isServerCryptographicallyLicensed();
+      if (!ok) {
+        res.status(403).json({
+          ok: false,
+          code: 'LICENSE_REQUIRED',
+          error: 'سرور مرکزی هنوز با کد لایسنس معتبر فعال‌سازی نشده است.',
+        });
+        return;
+      }
+      next();
+    } catch {
+      res.status(503).json({
+        ok: false,
+        code: 'LICENSE_CHECK_ERROR',
+        error: 'خطا در بررسی وضعیت لایسنس سرور.',
+      });
+    }
+  });
+
   // ==================== Auth Helpers & Single-Use SSE Ticket Store ====================
   const sseTickets = new Map();
   const sseTicketCleanup = setInterval(() => {
@@ -492,7 +542,7 @@ async function setupAccountingServerCore(app, options = {}) {
   }
 
   function broadcastLicenseUpdate(licRecord) {
-    const payload = JSON.stringify(buildLicenseStatusPayload(licRecord));
+    const payload = JSON.stringify(buildLicenseStatusPayload(licRecord, isAiStudioRuntime));
     for (const entry of sseClients) {
       try {
         entry.res.write(`event: license\ndata: ${payload}\n\n`);
@@ -541,7 +591,7 @@ async function setupAccountingServerCore(app, options = {}) {
         lastUpdated: ver.lastUpdated,
         connectedClients: sseClients.size,
         financialYear: ver.financialYear,
-        license: buildLicenseStatusPayload(lic),
+        license: buildLicenseStatusPayload(lic, isAiStudioRuntime),
         lanUrls: getLanUrls(port),
         serverTime: new Date().toISOString(),
       });
@@ -554,7 +604,7 @@ async function setupAccountingServerCore(app, options = {}) {
   app.get('/api/license', async (req, res) => {
     try {
       const lic = await pgEngine.getLicenseRecord();
-      res.json(buildLicenseStatusPayload(lic));
+      res.json(buildLicenseStatusPayload(lic, isAiStudioRuntime));
     } catch (err) {
       res.status(500).json({ activated: false, errorMessage: err.message });
     }
@@ -581,50 +631,41 @@ async function setupAccountingServerCore(app, options = {}) {
           licenseKey: 'SERVER-ACTIVATED',
           activatedAt: new Date().toISOString(),
         });
+        invalidateLicenseGateCache();
         broadcastLicenseUpdate(saved);
-        res.json(buildLicenseStatusPayload(saved));
+        res.json(buildLicenseStatusPayload(saved, isAiStudioRuntime));
         return;
       }
 
-      const candidates = Array.from(
-        new Set(
-          [
-            currentLic.serverDeviceId,
-            deviceId ? normalizeDeviceId(String(deviceId)) : '',
-            currentLic.activatedDeviceId || '',
-          ].filter(Boolean)
-        )
-      );
-
-      for (const candidateId of candidates) {
-        const check = verifyOfflineLicenseKeyServer(cleanKey, candidateId);
-        if (check.valid) {
-          const saved = await pgEngine.saveLicenseRecord({
-            serverDeviceId: currentLic.serverDeviceId,
-            activated: true,
-            activatedDeviceId: candidateId,
-            licenseKey: cleanKey,
-            activatedAt: new Date().toISOString(),
-          });
-          broadcastLicenseUpdate(saved);
-          res.json({
-            valid: true,
-            activated: true,
-            serverDeviceId: saved.serverDeviceId,
-            activatedDeviceId: candidateId,
-            licenseKey: cleanKey,
-            licenseInfo: check,
-          });
-          return;
-        }
+      // Strictly verify the Schnorr signature against THIS server's hardware ID only
+      const serverDevId = normalizeDeviceId(currentLic.serverDeviceId);
+      const check = verifyOfflineLicenseKeyServer(cleanKey, serverDevId);
+      if (check.valid) {
+        const saved = await pgEngine.saveLicenseRecord({
+          serverDeviceId: serverDevId,
+          activated: true,
+          activatedDeviceId: serverDevId,
+          licenseKey: cleanKey,
+          activatedAt: new Date().toISOString(),
+        });
+        invalidateLicenseGateCache();
+        broadcastLicenseUpdate(saved);
+        res.json({
+          valid: true,
+          activated: true,
+          serverDeviceId: saved.serverDeviceId,
+          activatedDeviceId: serverDevId,
+          licenseKey: cleanKey,
+          licenseInfo: check,
+        });
+        return;
       }
 
-      const failCheck = verifyOfflineLicenseKeyServer(cleanKey, currentLic.serverDeviceId);
       res.status(400).json({
         valid: false,
         activated: false,
-        serverDeviceId: currentLic.serverDeviceId,
-        errorMessage: failCheck.errorMessage || 'کد لایسنس وارد شده نامعتبر است یا متعلق به این سرور نمی‌باشد.',
+        serverDeviceId: serverDevId,
+        errorMessage: check.errorMessage || 'کد لایسنس وارد شده نامعتبر است یا متعلق به این سرور نمی‌باشد.',
       });
     } catch (err) {
       console.error('[Server License] Error activating license:', err);

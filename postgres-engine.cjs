@@ -1056,12 +1056,13 @@ class UnifiedPostgresEngine {
       if (fs.existsSync(licPath)) {
         try {
           const rawLic = JSON.parse(fs.readFileSync(licPath, 'utf-8'));
-          if (rawLic && typeof rawLic === 'object' && rawLic.activated) {
+          const rawKey = String(rawLic?.licenseKey || '').trim().toUpperCase().replace(/\s+/g, '');
+          if (rawLic && typeof rawLic === 'object' && rawLic.activated && rawKey.startsWith('MEH1-')) {
             license = {
-              serverDeviceId: rawLic.serverDeviceId || this.serverDeviceId,
+              serverDeviceId: this.serverDeviceId,
               activated: true,
-              activatedDeviceId: rawLic.activatedDeviceId || rawLic.serverDeviceId || this.serverDeviceId,
-              licenseKey: rawLic.licenseKey || 'SERVER-ACTIVATED',
+              activatedDeviceId: this.serverDeviceId,
+              licenseKey: rawKey,
               activatedAt: rawLic.activatedAt || new Date().toISOString(),
             };
             break;
@@ -1069,25 +1070,6 @@ class UnifiedPostgresEngine {
         } catch {
           // ignore
         }
-      }
-    }
-
-    if (!license.activated) {
-      try {
-        const hasExistingUpdateBackups =
-          fs.existsSync('/var/backups/accounting') &&
-          fs.readdirSync('/var/backups/accounting').some((f) => f.endsWith('.tar.gz'));
-        if (process.env.SERVER_ACTIVATED === 'true' || hasExistingUpdateBackups) {
-          license = {
-            serverDeviceId: this.serverDeviceId,
-            activated: true,
-            activatedDeviceId: this.serverDeviceId,
-            licenseKey: 'SERVER-ACTIVATED',
-            activatedAt: new Date().toISOString(),
-          };
-        }
-      } catch {
-        // ignore
       }
     }
 
@@ -1414,12 +1396,13 @@ class UnifiedPostgresEngine {
           (!parsed.invoices || parsed.invoices.length === 0);
         if (parsed && typeof parsed === 'object' && !isOldBlankDb) {
           seedData = parsed;
-          if (!initialLicense.activated && parsed.license && parsed.license.activated) {
+          const legacyKey = String(parsed.license?.licenseKey || '').trim().toUpperCase().replace(/\s+/g, '');
+          if (!initialLicense.activated && parsed.license && parsed.license.activated && legacyKey.startsWith('MEH1-')) {
             initialLicense = {
-              serverDeviceId: parsed.license.serverDeviceId || this.serverDeviceId,
+              serverDeviceId: this.serverDeviceId,
               activated: true,
-              activatedDeviceId: parsed.license.activatedDeviceId || parsed.license.serverDeviceId || this.serverDeviceId,
-              licenseKey: parsed.license.licenseKey || 'SERVER-ACTIVATED',
+              activatedDeviceId: this.serverDeviceId,
+              licenseKey: legacyKey,
               activatedAt: parsed.license.activatedAt || new Date().toISOString(),
             };
           }

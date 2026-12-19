@@ -2,13 +2,14 @@ import React, { useState, useEffect } from 'react';
 import {
   getOrCreateDeviceId,
   getStoredValidLicense,
-  getStoredRawLicenseKey,
   cacheServerLicenseLocally,
+  clearStoredLicenseCache,
   saveOfflineLicenseKey,
+  verifyOfflineLicenseKey,
   VerifiedLicenseInfo,
 } from '../../utils/offlineLicense';
-import { getApiUrl, getServerUrl, setServerUrl, isTauriEnvironment } from '../../utils/apiConfig';
-import { ShieldCheck, Lock, Copy, CheckCircle2, KeyRound, AlertCircle, Cpu, Server, Globe } from 'lucide-react';
+import { getApiUrl } from '../../utils/apiConfig';
+import { ShieldCheck, Lock, Copy, CheckCircle2, KeyRound, AlertCircle, Cpu, Server } from 'lucide-react';
 
 interface OfflineActivationGateProps {
   children: React.ReactNode;
@@ -27,16 +28,11 @@ export const OfflineActivationGate: React.FC<OfflineActivationGateProps> = ({ ch
 
     const checkServerAndLocalLicense = async () => {
       const localBrowserDevId = getOrCreateDeviceId();
-      const localStored = getStoredValidLicense();
-      const localRawKey = getStoredRawLicenseKey();
-      const isPreviewHost =
-        typeof window !== 'undefined' &&
-        (window.location.hostname.endsWith('.run.app') ||
-          window.location.hostname === 'localhost' ||
-          window.location.hostname === '127.0.0.1');
+      const isAiStudioPreviewHost =
+        typeof window !== 'undefined' && window.location.hostname.endsWith('.run.app');
 
-      if (isPreviewHost && typeof window !== 'undefined' && window.location.hostname.endsWith('.run.app')) {
-        cacheServerLicenseLocally('SERVER-ACTIVATED', localBrowserDevId);
+      // Only AI Studio cloud preview host (.run.app) auto-unlocks for preview convenience
+      if (isAiStudioPreviewHost) {
         if (isMounted) {
           setDeviceId(localBrowserDevId);
           setLicenseStatus({
@@ -63,12 +59,7 @@ export const OfflineActivationGate: React.FC<OfflineActivationGateProps> = ({ ch
         return;
       }
 
-      // If local browser already has a cached valid license, unlock immediately while syncing with server in background
-      if (localStored.valid && isMounted) {
-        setDeviceId(localStored.deviceId || localBrowserDevId);
-        setLicenseStatus(localStored);
-      }
-
+      // Always consult central server first (never trust stale browser localStorage before verifying with server)
       try {
         const res = await fetch(getApiUrl('/api/license'), { cache: 'no-store' });
         const contentType = res.headers.get('content-type') || '';
@@ -76,71 +67,42 @@ export const OfflineActivationGate: React.FC<OfflineActivationGateProps> = ({ ch
           const serverLic = await res.json();
           const srvDevId = serverLic.serverDeviceId || localBrowserDevId;
 
-          // Case 1: The Linux Server is ALREADY activated -> unlock this LAN/Mobile client immediately!
-          if (serverLic.activated) {
-            cacheServerLicenseLocally(
-              serverLic.licenseKey,
-              serverLic.activatedDeviceId || srvDevId
-            );
-            if (isMounted) {
-              setDeviceId(serverLic.activatedDeviceId || srvDevId);
-              setLicenseStatus(
-                serverLic.licenseInfo && serverLic.licenseInfo.valid
-                  ? serverLic.licenseInfo
-                  : {
-                      valid: true,
-                      deviceId: serverLic.activatedDeviceId || srvDevId,
-                      expiryCode: 'PERM',
-                      isPermanent: true,
-                      expiresAtLabel: 'فعال‌شده روی سرور مرکزی (شبکه)',
-                    }
-              );
+          // Strictly verify on client too that server holds a valid Schnorr-signed MEH1-... key for srvDevId
+          if (
+            serverLic.activated &&
+            typeof serverLic.licenseKey === 'string' &&
+            serverLic.licenseKey.startsWith('MEH1-')
+          ) {
+            const clientCheck = verifyOfflineLicenseKey(serverLic.licenseKey, srvDevId);
+            if (clientCheck.valid) {
+              cacheServerLicenseLocally(serverLic.licenseKey, srvDevId);
+              if (isMounted) {
+                setDeviceId(srvDevId);
+                setLicenseStatus(clientCheck);
+              }
+              return;
             }
-            return;
           }
 
-          // Case 2: The Linux Server is NOT activated yet, BUT this admin browser was already activated -> push activation to Server automatically!
-          if (localStored.valid) {
-            try {
-              await fetch(getApiUrl('/api/license'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  licenseKey: localRawKey || 'SERVER-ACTIVATED',
-                  deviceId: localStored.deviceId || localBrowserDevId,
-                  preActivatedBrowser: true,
-                }),
-              });
-            } catch {
-              // ignore network error
-            }
-            if (isMounted) {
-              setDeviceId(localStored.deviceId || srvDevId);
-              setLicenseStatus(localStored);
-            }
-            return;
-          }
-
-          // Case 3: Neither Server nor local browser is activated -> show the Linux Server's Hardware ID
+          // Server is NOT validly activated -> wipe any stale cached browser license and lock immediately
+          clearStoredLicenseCache();
           if (isMounted) {
             setDeviceId(srvDevId);
-            setLicenseStatus(
-              serverLic.licenseInfo || {
-                valid: false,
-                deviceId: srvDevId,
-                expiryCode: '',
-                isPermanent: false,
-                expiresAtLabel: '',
-              }
-            );
+            setLicenseStatus({
+              valid: false,
+              deviceId: srvDevId,
+              expiryCode: '',
+              isPermanent: false,
+              expiresAtLabel: '',
+            });
           }
           return;
         }
-
       } catch {
-        // Offline fallback if server API unreachable
+        // Offline / pure-static fallback ONLY when central server is completely unreachable
       }
 
+      const localStored = getStoredValidLicense(localBrowserDevId);
       if (isMounted) {
         setDeviceId(localStored.deviceId || localBrowserDevId);
         setLicenseStatus(localStored);
@@ -173,46 +135,30 @@ export const OfflineActivationGate: React.FC<OfflineActivationGateProps> = ({ ch
 
     setIsActivating(true);
     try {
-      // 1. Activate directly on the Central Linux Server so ALL LAN clients are unlocked permanently
+      // Activate directly on the Central Server so ALL LAN/Web/Android clients are unlocked permanently
       const res = await fetch(getApiUrl('/api/license'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           licenseKey: cleanInput,
-          deviceId: getOrCreateDeviceId(),
         }),
       });
 
-      const data = await res.json();
-      if (res.ok && data.valid && data.licenseInfo) {
-        cacheServerLicenseLocally(cleanInput, data.activatedDeviceId || deviceId);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.valid && data.activated && data.licenseInfo) {
+        const targetId = data.activatedDeviceId || data.serverDeviceId || deviceId;
+        cacheServerLicenseLocally(cleanInput, targetId);
+        setDeviceId(targetId);
         setLicenseStatus(data.licenseInfo);
         setIsActivating(false);
         return;
       }
 
-      // 2. Fallback check locally in case key was generated for local browser ID
-      const localRes = saveOfflineLicenseKey(cleanInput, deviceId);
-      if (localRes.valid) {
-        try {
-          await fetch(getApiUrl('/api/license'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              licenseKey: cleanInput,
-              deviceId: localRes.deviceId,
-            }),
-          });
-        } catch {
-          // ignore
-        }
-        setLicenseStatus(localRes);
-      } else {
-        setErrorMsg(
-          data.errorMessage || localRes.errorMessage || 'کد لایسنس وارد شده نامعتبر است.'
-        );
-      }
+      setErrorMsg(
+        data.errorMessage || 'کد لایسنس وارد شده نامعتبر است یا متعلق به این سرور نمی‌باشد.'
+      );
     } catch {
+      // Pure offline fallback only when server API is unreachable
       const localRes = saveOfflineLicenseKey(cleanInput, deviceId);
       if (localRes.valid) {
         setLicenseStatus(localRes);
