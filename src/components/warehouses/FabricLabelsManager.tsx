@@ -1,11 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
-import { FabricLabel, FabricPackageType } from '../../types/accounting';
+import { FabricCoreType, FabricLabel, FabricPackageType } from '../../types/accounting';
 import {
   buildWarehouseTree,
   COMMON_FABRIC_COLORS,
+  CORE_TYPE_LABELS,
+  CORE_TYPE_OPTIONS,
   flattenWarehouseTree,
+  generateStructuredFabricCode,
   getDescendantWarehouseIds,
+  getLabelReferenceCode,
   getWarehouseFullPath,
 } from '../../utils/warehouseUtils';
 import { FabricLabelPrintModal } from './FabricLabelPrintModal';
@@ -79,6 +83,10 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
     notes: '',
     syncProductStock: true,
     quickWeightsText: '',
+    coreType: 'cardboard' as FabricCoreType,
+    coreWeightKg: '',
+    nylonWeightKg: '',
+    otherTareWeightKg: '',
   });
 
   const [weightRows, setWeightRows] = useState<BatchWeightRow[]>([
@@ -104,7 +112,8 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
       if (filterPackageType && lbl.packageType !== filterPackageType) return false;
       if (filterStatus && lbl.status !== filterStatus) return false;
       if (term) {
-        const hay = `${lbl.qrCode} ${lbl.productTitle} ${lbl.colorName} ${lbl.lotNumber || ''} ${lbl.warehousePath || ''}`.toLowerCase();
+        const ref = getLabelReferenceCode(lbl);
+        const hay = `${lbl.qrCode} ${ref} ${lbl.productTitle} ${lbl.colorName} ${lbl.lotNumber || ''} ${lbl.warehousePath || ''}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       return true;
@@ -187,26 +196,49 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
       return;
     }
 
+    const coreKg = entryForm.coreType !== 'none' ? Math.max(0, Number(entryForm.coreWeightKg) || 0) : 0;
+    const nylonKg = Math.max(0, Number(entryForm.nylonWeightKg) || 0);
+    const otherTareKg = Math.max(0, Number(entryForm.otherTareWeightKg) || 0);
+    const totalTareKg = Number((coreKg + nylonKg + otherTareKg).toFixed(3));
+
+    if (totalTareKg > 0 && validRows.some((r) => Number(r.weightKg) - totalTareKg <= 0)) {
+      showNotice(
+        'error',
+        `وزن ناخالص هر طاقه باید از مجموع کسر (${totalTareKg.toFixed(2)} kg) بیشتر باشد.`
+      );
+      return;
+    }
+
     const whPath = getWarehouseFullPath(entryForm.warehouseId, warehouses);
     const { created, rejected } = addFabricLabelsBatchValidated(
-      validRows.map((r) => ({
-        productId: product.id,
-        productCode: product.code,
-        productTitle: product.title,
-        packageType: entryForm.packageType,
-        colorName: entryForm.colorName.trim(),
-        colorCode: entryForm.colorCode,
-        weightKg: Number(r.weightKg),
-        meterage: Number(r.meterage) > 0 ? Number(r.meterage) : undefined,
-        lotNumber: entryForm.lotNumber.trim() || undefined,
-        warehouseId: entryForm.warehouseId,
-        warehousePath: whPath,
-        entryDate: '',
-        entryType: entryForm.entryType,
-        supplierName: entryForm.supplierName.trim() || undefined,
-        notes: entryForm.notes.trim() || undefined,
-        qrCode: r.customQr.trim() || undefined,
-      })),
+      validRows.map((r) => {
+        const enteredKg = Number(r.weightKg);
+        const netKg = totalTareKg > 0 ? Number((enteredKg - totalTareKg).toFixed(3)) : Number(enteredKg.toFixed(3));
+        return {
+          productId: product.id,
+          productCode: product.code,
+          productTitle: product.title,
+          packageType: entryForm.packageType,
+          colorName: entryForm.colorName.trim(),
+          colorCode: entryForm.colorCode,
+          weightKg: netKg,
+          grossWeightKg: totalTareKg > 0 ? Number(enteredKg.toFixed(3)) : undefined,
+          coreWeightKg: coreKg > 0 ? coreKg : undefined,
+          nylonWeightKg: nylonKg > 0 ? nylonKg : undefined,
+          otherTareWeightKg: otherTareKg > 0 ? otherTareKg : undefined,
+          tareWeightKg: totalTareKg > 0 ? totalTareKg : undefined,
+          coreType: coreKg > 0 ? entryForm.coreType : undefined,
+          meterage: Number(r.meterage) > 0 ? Number(r.meterage) : undefined,
+          lotNumber: entryForm.lotNumber.trim() || undefined,
+          warehouseId: entryForm.warehouseId,
+          warehousePath: whPath,
+          entryDate: '',
+          entryType: entryForm.entryType,
+          supplierName: entryForm.supplierName.trim() || undefined,
+          notes: entryForm.notes.trim() || undefined,
+          qrCode: r.customQr.trim() || undefined,
+        };
+      }),
       entryForm.syncProductStock
     );
 
@@ -225,7 +257,7 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
     } else {
       showNotice(
         'success',
-        `${created.length} لیبل ${entryForm.packageType === 'roll' ? 'طاقه' : 'کامپکت'} به وزن کل ${totalKg.toFixed(2)} کیلوگرم ثبت و کد QR یک‌بارمصرف صادر شد.`
+        `${created.length} لیبل ${entryForm.packageType === 'roll' ? 'طاقه' : 'کامپکت'} به وزن خالص کل ${totalKg.toFixed(2)} کیلوگرم ثبت و بارکد ساختاریافته صادر شد.`
       );
     }
     setPrintLabels(created);
@@ -501,6 +533,11 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
                           <span>{lbl.qrCode}</span>
                           <QrCode className="w-3.5 h-3.5 text-[#8A8A82]" />
                         </div>
+                        {getLabelReferenceCode(lbl) !== lbl.qrCode.toUpperCase() && (
+                          <div className="text-[10px] font-bold text-[#0F5C52] text-right mt-0.5">
+                            REF: {getLabelReferenceCode(lbl)}
+                          </div>
+                        )}
                       </td>
                       <td className="p-3 font-semibold text-[#171717]">
                         <div>{lbl.productTitle}</div>
@@ -525,7 +562,12 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
                         </div>
                       </td>
                       <td className="p-3 font-mono font-bold text-[#0F5C52] tabular-nums">
-                        {Number(lbl.weightKg).toFixed(2)} kg
+                        <div>{Number(lbl.weightKg).toFixed(2)} kg</div>
+                        {lbl.grossWeightKg && lbl.tareWeightKg ? (
+                          <div className="text-[10px] font-sans font-normal text-[#8A8A82]">
+                            ناخالص {Number(lbl.grossWeightKg).toFixed(2)} · کسر {Number(lbl.tareWeightKg).toFixed(2)}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="p-3 text-[#5C5C57] max-w-[200px] truncate" title={whPath}>
                         {whPath || '-'}
@@ -780,6 +822,99 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
                 </div>
               </div>
 
+              {/* Optional Tare Deduction (Core Wood/Cardboard + Nylon) */}
+              <div className="p-3.5 bg-[#FBFBF9] border border-[#E5E5DF] rounded-xl space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[#171717]">
+                    کسر وزن مغزی و نایلون (اختیاری — اگر وزن ردیف‌ها ناخالص است)
+                  </span>
+                  {(() => {
+                    const p = products.find((x) => x.id === entryForm.productId);
+                    if (!p) return null;
+                    const tareSum =
+                      (entryForm.coreType !== 'none' ? Math.max(0, Number(entryForm.coreWeightKg) || 0) : 0) +
+                      Math.max(0, Number(entryForm.nylonWeightKg) || 0) +
+                      Math.max(0, Number(entryForm.otherTareWeightKg) || 0);
+                    const sampleW = Number(weightRows[0]?.weightKg) || 25;
+                    const netSample = Math.max(0, sampleW - tareSum);
+                    const previewCode = generateStructuredFabricCode({
+                      productTitle: p.title,
+                      productCode: p.code,
+                      colorName: entryForm.colorName,
+                      weightKg: netSample,
+                      seq: 1,
+                    });
+                    return (
+                      <span
+                        dir="ltr"
+                        className="px-2 py-0.5 rounded bg-[#ECF5F3] border border-[#C6E2DC] text-[10.5px] font-mono font-black text-[#0B463E]"
+                      >
+                        {previewCode}
+                      </span>
+                    );
+                  })()}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="text-[10.5px] text-[#5C5C57] block mb-0.5">نوع مغزی</label>
+                    <select
+                      value={entryForm.coreType}
+                      onChange={(e) =>
+                        setEntryForm((p) => ({
+                          ...p,
+                          coreType: e.target.value as FabricCoreType,
+                          coreWeightKg: e.target.value === 'none' ? '' : p.coreWeightKg,
+                        }))
+                      }
+                      className="ledger-input py-1.5 text-xs bg-white"
+                    >
+                      {CORE_TYPE_OPTIONS.map((o) => (
+                        <option key={o.id} value={o.id}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10.5px] text-[#5C5C57] block mb-0.5">
+                      وزن {CORE_TYPE_LABELS[entryForm.coreType]} (kg)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      disabled={entryForm.coreType === 'none'}
+                      value={entryForm.coreType === 'none' ? '0' : entryForm.coreWeightKg}
+                      onChange={(e) => setEntryForm((p) => ({ ...p, coreWeightKg: e.target.value }))}
+                      placeholder="0"
+                      className="ledger-input py-1.5 font-mono text-center bg-white disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10.5px] text-[#5C5C57] block mb-0.5">وزن نایلون (kg)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={entryForm.nylonWeightKg}
+                      onChange={(e) => setEntryForm((p) => ({ ...p, nylonWeightKg: e.target.value }))}
+                      placeholder="0"
+                      className="ledger-input py-1.5 font-mono text-center bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10.5px] text-[#5C5C57] block mb-0.5">سایر کسورات (kg)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={entryForm.otherTareWeightKg}
+                      onChange={(e) => setEntryForm((p) => ({ ...p, otherTareWeightKg: e.target.value }))}
+                      placeholder="0"
+                      className="ledger-input py-1.5 font-mono text-center bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* Quick Multi-Weight Import */}
               <div className="p-3.5 bg-[#ECF5F3]/70 border border-[#C6E2DC] rounded-xl space-y-2">
                 <label className="font-semibold text-[#0F5C52] flex items-center gap-1.5">
@@ -810,17 +945,33 @@ export const FabricLabelsManager: React.FC<FabricLabelsManagerProps> = ({
               {/* Individual Roll Rows */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[#171717] flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-[#0F5C52]" />
-                    <span>
-                      لیست {entryForm.packageType === 'roll' ? 'طاقه‌ها' : 'کامپکت‌ها'} (
-                      {weightRows.filter((r) => Number(r.weightKg) > 0).length} عدد — مجموع{' '}
-                      {weightRows
-                        .reduce((s, r) => s + (Number(r.weightKg) || 0), 0)
-                        .toFixed(2)}{' '}
-                      kg)
-                    </span>
-                  </span>
+                  {(() => {
+                    const tareSum =
+                      (entryForm.coreType !== 'none' ? Math.max(0, Number(entryForm.coreWeightKg) || 0) : 0) +
+                      Math.max(0, Number(entryForm.nylonWeightKg) || 0) +
+                      Math.max(0, Number(entryForm.otherTareWeightKg) || 0);
+                    const totalGross = weightRows.reduce((s, r) => s + (Number(r.weightKg) || 0), 0);
+                    const totalNet = weightRows.reduce(
+                      (s, r) => s + (Number(r.weightKg) > 0 ? Math.max(0, Number(r.weightKg) - tareSum) : 0),
+                      0
+                    );
+                    return (
+                      <span className="font-semibold text-[#171717] flex items-center gap-1.5">
+                        <Layers className="w-4 h-4 text-[#0F5C52]" />
+                        <span>
+                          لیست {entryForm.packageType === 'roll' ? 'طاقه‌ها' : 'کامپکت‌ها'} (
+                          {weightRows.filter((r) => Number(r.weightKg) > 0).length} عدد — خالص:{' '}
+                          <strong className="text-[#0F5C52] font-mono">{totalNet.toFixed(2)} kg</strong>
+                          {tareSum > 0 && totalGross > 0 && (
+                            <span className="text-[11px] text-[#5C5C57] font-normal mr-1">
+                              / ناخالص {totalGross.toFixed(2)} kg
+                            </span>
+                          )}
+                          )
+                        </span>
+                      </span>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() =>

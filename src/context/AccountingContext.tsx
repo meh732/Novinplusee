@@ -26,6 +26,7 @@ import {
   ConsumedBarcodeRecord,
   FinancialYearClosingSummary,
   FabricPackageType,
+  FabricCoreType,
   WarehouseReceipt,
   WarehouseReceiptItem,
   WarehouseTransfer,
@@ -77,6 +78,7 @@ import {
 } from '../utils/chequeUtils';
 import {
   generateFabricQrCode,
+  generateStructuredFabricCode,
   getDescendantWarehouseIds,
   getWarehouseFullPath,
   wouldCreateWarehouseCycle,
@@ -423,6 +425,12 @@ interface AccountingContextType {
       packageType: FabricPackageType | 'carton' | 'unit';
       packageCount?: number;
       weightKg: number;
+      grossWeightKg?: number;
+      coreWeightKg?: number;
+      nylonWeightKg?: number;
+      otherTareWeightKg?: number;
+      tareWeightKg?: number;
+      coreType?: FabricCoreType;
       colorName?: string;
       colorCode?: string;
       lotNumber?: string;
@@ -5447,32 +5455,58 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
         batchUsedNormalized.add(normalizeBarcode(customCode));
       } else {
-        // Generate guaranteed unique single-use QR code across both active & consumed barcodes
-        let attempts = 0;
-        do {
-          finalQr = generateFabricQrCode(item.productCode || prd?.code, idx + 1 + attempts);
-          attempts += 1;
-        } while (
-          attempts < 20 &&
-          !validateNewBarcode(finalQr, fabricLabels, consumedBarcodes, batchUsedNormalized).valid
-        );
+        // Generate guaranteed unique structured barcode: {PRODUCT}-{COLOR}-{NET_WEIGHT}K-{SEQ}
+        // e.g. GHAVASI-BLK-24.5K-01
+        let seq = 1;
+        let found = false;
+        while (seq <= 999) {
+          const candidate = generateStructuredFabricCode({
+            productTitle: item.productTitle || prd?.title,
+            productCode: item.productCode || prd?.code,
+            colorName: item.colorName,
+            weightKg: Number(item.weightKg) || 0,
+            seq,
+          });
+          if (
+            validateNewBarcode(candidate, fabricLabels, consumedBarcodes, batchUsedNormalized).valid
+          ) {
+            finalQr = candidate;
+            found = true;
+            break;
+          }
+          seq += 1;
+        }
+        if (!found) {
+          let attempts = 0;
+          do {
+            finalQr = generateFabricQrCode(item.productCode || prd?.code, idx + 1 + attempts);
+            attempts += 1;
+          } while (
+            attempts < 20 &&
+            !validateNewBarcode(finalQr, fabricLabels, consumedBarcodes, batchUsedNormalized).valid
+          );
+        }
         batchUsedNormalized.add(normalizeBarcode(finalQr));
       }
 
       const lblId = `flbl-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
       const prdCode = item.productCode || prd?.code;
+      const computedRef =
+        item.referenceCode?.trim().toUpperCase() ||
+        (customCode
+          ? getLabelReferenceCode({
+              id: lblId,
+              qrCode: finalQr,
+              receiptNumber: item.receiptNumber,
+              productCode: prdCode,
+            })
+          : finalQr.toUpperCase());
+
       createdList.push({
         ...item,
         id: lblId,
         qrCode: finalQr,
-        referenceCode:
-          item.referenceCode?.trim().toUpperCase() ||
-          getLabelReferenceCode({
-            id: lblId,
-            qrCode: finalQr,
-            receiptNumber: item.receiptNumber,
-            productCode: prdCode,
-          }),
+        referenceCode: computedRef,
         productCode: prdCode,
         productTitle: item.productTitle || prd?.title || 'پارچه',
         warehousePath: item.warehousePath || whPath,
@@ -5647,6 +5681,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       packageType: FabricPackageType | 'carton' | 'unit';
       packageCount?: number;
       weightKg: number;
+      grossWeightKg?: number;
+      coreWeightKg?: number;
+      nylonWeightKg?: number;
+      otherTareWeightKg?: number;
+      tareWeightKg?: number;
+      coreType?: FabricCoreType;
       colorName?: string;
       colorCode?: string;
       lotNumber?: string;
@@ -5662,7 +5702,31 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const product = products.find((p) => p.id === itemInput.productId);
     if (!product) return { success: false, message: 'کالای انتخاب‌شده یافت نشد.' };
     const weight = Number(itemInput.weightKg) || 0;
-    if (weight <= 0) return { success: false, message: 'وزن/مقدار معتبر وارد نمایید.' };
+    if (weight <= 0) return { success: false, message: 'وزن خالص معتبر وارد نمایید.' };
+
+    const tareFields = {
+      grossWeightKg:
+        itemInput.grossWeightKg !== undefined && Number(itemInput.grossWeightKg) > 0
+          ? Number(Number(itemInput.grossWeightKg).toFixed(3))
+          : undefined,
+      coreWeightKg:
+        itemInput.coreWeightKg !== undefined && Number(itemInput.coreWeightKg) > 0
+          ? Number(Number(itemInput.coreWeightKg).toFixed(3))
+          : undefined,
+      nylonWeightKg:
+        itemInput.nylonWeightKg !== undefined && Number(itemInput.nylonWeightKg) > 0
+          ? Number(Number(itemInput.nylonWeightKg).toFixed(3))
+          : undefined,
+      otherTareWeightKg:
+        itemInput.otherTareWeightKg !== undefined && Number(itemInput.otherTareWeightKg) > 0
+          ? Number(Number(itemInput.otherTareWeightKg).toFixed(3))
+          : undefined,
+      tareWeightKg:
+        itemInput.tareWeightKg !== undefined && Number(itemInput.tareWeightKg) > 0
+          ? Number(Number(itemInput.tareWeightKg).toFixed(3))
+          : undefined,
+      coreType: itemInput.coreType,
+    };
 
     const isRollOrCompact = itemInput.packageType === 'roll' || itemInput.packageType === 'compact';
     let createdLabel: FabricLabel | undefined;
@@ -5678,6 +5742,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             colorName: (itemInput.colorName || 'سفید').trim(),
             colorCode: itemInput.colorCode || '#f8fafc',
             weightKg: weight,
+            ...tareFields,
             lotNumber: itemInput.lotNumber?.trim() || undefined,
             warehouseId: receipt.warehouseId,
             warehousePath: receipt.warehousePath,
@@ -5724,6 +5789,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       packageType: itemInput.packageType,
       packageCount: Math.max(1, Number(itemInput.packageCount) || 1),
       weightKg: weight,
+      ...tareFields,
       colorName: itemInput.colorName?.trim() || undefined,
       colorCode: itemInput.colorCode,
       lotNumber: itemInput.lotNumber?.trim() || undefined,

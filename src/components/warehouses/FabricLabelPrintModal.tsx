@@ -164,6 +164,11 @@ export const FabricLabelPrintModal: React.FC<FabricLabelPrintModalProps> = ({
                   </div>`
                 : ''
             }
+            ${
+              tpl.showWeightKg && lbl.grossWeightKg && lbl.tareWeightKg
+                ? `<div class="lbl-line" style="font-size:${compact ? '6.2pt' : '7pt'};color:#374151;">ناخالص: <b dir="ltr">${Number(lbl.grossWeightKg).toFixed(2)}</b> • کسر: <b dir="ltr">${Number(lbl.tareWeightKg).toFixed(2)}</b> kg</div>`
+                : ''
+            }
             ${tpl.showWarehouse ? `<div class="lbl-line">انبار: <b>${escapeHtml(whPath)}</b></div>` : ''}
             ${tpl.showSupplier && lbl.supplierName ? `<div class="lbl-line">تامین‌کننده: <b>${escapeHtml(lbl.supplierName)}</b></div>` : ''}
             ${metaLines.length > 0 ? `<div class="lbl-meta">${metaLines.join('')}</div>` : ''}
@@ -171,12 +176,13 @@ export const FabricLabelPrintModal: React.FC<FabricLabelPrintModalProps> = ({
           </div>
         `;
 
+        const isSameCode = refCode.trim().toUpperCase() === lbl.qrCode.trim().toUpperCase();
         const codeHtml = `
           <div class="lbl-codes">
             ${tpl.barcodeMode === 'qr' || tpl.barcodeMode === 'both' ? (qrSrc ? `<img class="lbl-qr" src="${qrSrc}" alt="QR" />` : '') : ''}
             ${tpl.barcodeMode === 'code128' || tpl.barcodeMode === 'both' ? (barSrc ? `<img class="lbl-bar" src="${barSrc}" alt="Barcode" />` : '') : ''}
             <div class="lbl-qr-text" dir="ltr">${escapeHtml(lbl.qrCode)}</div>
-            ${tpl.showReferenceCode ? `<div class="lbl-ref" dir="ltr">REF: ${escapeHtml(refCode)}</div>` : ''}
+            ${tpl.showReferenceCode && !isSameCode ? `<div class="lbl-ref" dir="ltr">REF: ${escapeHtml(refCode)}</div>` : ''}
           </div>
         `;
 
@@ -580,6 +586,13 @@ export const FabricLabelPrintModal: React.FC<FabricLabelPrintModalProps> = ({
                       )}
 
                       <div style={{ fontSize: `${9.5 * scale}px` }} className="text-slate-600 space-y-0.5">
+                        {activeTpl.showWeightKg && lbl.grossWeightKg && lbl.tareWeightKg ? (
+                          <div className="truncate text-[0.95em] text-slate-700">
+                            <strong>ناخالص:</strong> <span className="font-mono" dir="ltr">{Number(lbl.grossWeightKg).toFixed(2)} kg</span>
+                            {' · '}
+                            <strong>کسر:</strong> <span className="font-mono" dir="ltr">{Number(lbl.tareWeightKg).toFixed(2)} kg</span>
+                          </div>
+                        ) : null}
                         {activeTpl.showWarehouse && (
                           <div className="truncate">
                             <strong>انبار:</strong> {whPath || '-'}
@@ -634,21 +647,23 @@ export const FabricLabelPrintModal: React.FC<FabricLabelPrintModalProps> = ({
                           />
                         )}
 
-                      <span
-                        style={{ fontSize: `${8.5 * scale}px` }}
-                        className="font-mono font-bold text-slate-900 leading-none"
-                        dir="ltr"
-                      >
-                        {lbl.qrCode}
-                      </span>
+                      {refCode.toUpperCase() !== lbl.qrCode.trim().toUpperCase() && (
+                        <span
+                          style={{ fontSize: `${8.5 * scale}px` }}
+                          className="font-mono font-bold text-slate-900 leading-none"
+                          dir="ltr"
+                        >
+                          {lbl.qrCode}
+                        </span>
+                      )}
 
-                      {activeTpl.showReferenceCode && (
+                      {(activeTpl.showReferenceCode || refCode.toUpperCase() === lbl.qrCode.trim().toUpperCase()) && (
                         <span
                           style={{ fontSize: `${9 * scale}px` }}
                           className="font-mono font-black text-[#0F5C52] bg-[#ECF5F3] border border-[#C6E2DC] rounded px-1.5 py-0.5 leading-none"
                           dir="ltr"
                         >
-                          REF: {refCode}
+                          {refCode}
                         </span>
                       )}
                     </div>

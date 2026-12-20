@@ -22,6 +22,7 @@ import {
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import { FabricLabelPrintModal } from './FabricLabelPrintModal';
+import { BarcodeTraceScannerModal } from './BarcodeTraceScannerModal';
 import type { FabricLabel } from '../../types/accounting';
 import {
   ArrowLeftRight,
@@ -40,6 +41,8 @@ import {
   Table2,
   Printer,
   QrCode,
+  Camera,
+  X,
 } from 'lucide-react';
 
 export type StatementSection =
@@ -113,6 +116,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>('cards');
   const [traceQuery, setTraceQuery] = useState('');
+  const [showTraceScanner, setShowTraceScanner] = useState(false);
   const [labelToPrint, setLabelToPrint] = useState<FabricLabel | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
@@ -1174,15 +1178,42 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
             )}
 
             {section === 'trace' && (
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={traceQuery}
-                  onChange={(e) => setTraceQuery(e.target.value)}
-                  placeholder="بارکد QR، کد ارجاع (REF-...) یا شماره لات را اسکن یا وارد کنید..."
-                  className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg pr-8 pl-2.5 py-2 text-xs font-bold text-[#171717] outline-none"
-                />
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={traceQuery}
+                    onChange={(e) =>
+                      setTraceQuery(
+                        e.target.value
+                          .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+                          .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+                      )
+                    }
+                    placeholder="کد ارجاع (REF-...)، بارکد QR یا شماره لات را تایپ یا اسکن کنید..."
+                    className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg pr-8 pl-8 py-2 text-xs font-bold text-[#171717] outline-none"
+                  />
+                  {traceQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setTraceQuery('')}
+                      title="پاک کردن"
+                      className="p-1 text-[#8A8A82] hover:text-[#171717] absolute left-1.5 top-1/2 -translate-y-1/2 rounded-md hover:bg-[#EFEFEA] transition"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTraceScanner(true)}
+                  title="اسکن بارکد خطی یا QR با دوربین"
+                  className="px-3 py-2 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">اسکن بارکد</span>
+                </button>
               </div>
             )}
 
@@ -2336,15 +2367,25 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       {section === 'trace' && (
         <div className="space-y-3">
           {!traceQuery.trim() ? (
-            <div className="bg-white rounded-xl border border-[#E5E5DF] p-6 sm:p-8 text-center space-y-3">
+            <div className="bg-white rounded-xl border border-[#E5E5DF] p-6 sm:p-8 text-center space-y-3.5">
               <div className="w-12 h-12 rounded-2xl bg-[#ECF5F3] border border-[#C6E2DC] text-[#0F5C52] flex items-center justify-center mx-auto">
                 <QrCode className="w-6 h-6" />
               </div>
               <div>
                 <h3 className="text-sm font-bold text-[#171717]">رهگیری کامل طاقه / بارکد با کد ارجاع</h3>
-                <p className="text-xs text-[#5C5C57] mt-1 max-w-md mx-auto">
-                  کد QR، کد ارجاع زیر بارکد (مثلاً <span className="font-mono font-bold text-[#0F5C52]" dir="ltr">REF-...</span>) یا شماره لات را وارد یا اسکن کنید تا کل سرگذشت کالا از ورود تا انتقال، انبارگردانی و فروش را ببینید.
+                <p className="text-xs text-[#5C5C57] mt-1 max-w-md mx-auto leading-relaxed">
+                  کد ارجاع زیر بارکد (مثلاً <span className="font-mono font-bold text-[#0F5C52]" dir="ltr">REF-...</span>) را در کادر بالا تایپ کنید یا با دوربین بارکد QR / خطی روی طاقه را اسکن کنید تا کل سرگذشت کالا را ببینید.
                 </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowTraceScanner(true)}
+                  className="px-4 py-2 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>اسکن بارکد / QR با دوربین</span>
+                </button>
               </div>
               {fabricLabels.length > 0 && (
                 <div className="pt-2 flex flex-wrap items-center justify-center gap-1.5">
@@ -2438,6 +2479,16 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
             ))
           )}
         </div>
+      )}
+
+      {showTraceScanner && (
+        <BarcodeTraceScannerModal
+          onDetected={(code) => {
+            setTraceQuery(code);
+            setShowTraceScanner(false);
+          }}
+          onClose={() => setShowTraceScanner(false)}
+        />
       )}
 
       {labelToPrint && (

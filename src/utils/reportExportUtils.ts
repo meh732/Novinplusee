@@ -65,6 +65,13 @@ const THIN_BORDER: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: BRA
 const TEAL_THIN_BORDER: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: BRAND.tealBorder } };
 const TEAL_MED_BORDER: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: BRAND.teal } };
 
+function resolveExcelHorizontalAlign(col: ExportColumn): 'left' | 'center' | 'right' {
+  if (col.align === 'center') return 'center';
+  if (col.format === 'number' || col.format === 'decimal') return 'center';
+  if (col.align === 'left') return 'center';
+  return 'right';
+}
+
 function sanitizeSheetName(name: string, usedNames: Set<string>): string {
   const cleaned = (name || 'گزارش')
     .replace(/[\\/*?:[\]]/g, ' ')
@@ -130,8 +137,8 @@ function detectSemanticTone(col: ExportColumn, rawVal: string | number | null | 
   }
   if (k === 'documentType' || k === 'movementLabel' || h.includes('نوع حرکت') || h.includes('شرح رویداد')) {
     if (s.includes('انتقال')) return 'transfer';
-    if (s.includes('خروج') || s.includes('کسری') || s.includes('فروش') && !s.includes('برگشت')) return 'out';
-    if (s.includes('ورود') || s.includes('رسید') || s.includes('مازاد') || s.includes('خرید') && !s.includes('برگشت')) return 'in';
+    if (s.includes('خروج') || s.includes('کسری') || (s.includes('فروش') && !s.includes('برگشت'))) return 'out';
+    if (s.includes('ورود') || s.includes('رسید') || s.includes('مازاد') || (s.includes('خرید') && !s.includes('برگشت'))) return 'in';
   }
   return null;
 }
@@ -142,7 +149,7 @@ function estimateCharWidth(val: unknown): number {
   // Persian/Arabic glyphs render slightly wider in Tahoma inside Excel
   const persianCount = (s.match(/[\u0600-\u06FF]/g) || []).length;
   const otherCount = s.length - persianCount;
-  return Math.ceil(persianCount * 1.28 + otherCount * 1.05);
+  return Math.ceil(persianCount * 1.32 + otherCount * 1.08);
 }
 
 function triggerBlobDownload(blob: Blob, fileName: string): void {
@@ -161,8 +168,8 @@ function triggerBlobDownload(blob: Blob, fileName: string): void {
 /**
  * Generates and downloads a richly styled, genuine RTL Excel (.xlsx) workbook
  * matching the «حسابداری مِه» visual design: deep teal header banner, sage subtitle,
- * bordered KPI metadata strip, full cell borders, zebra rows, semantic colored cells,
- * AutoFilter, frozen header row, real numeric formats, and print-ready A4 setup.
+ * centered KPI metadata strip, crisp full cell borders, zebra rows, semantic colors,
+ * AutoFilter, frozen header row, live formulas (SUBTOTAL & running balance), and A4 print setup.
  */
 export async function exportStructuredExcel(
   fileName: string,
@@ -193,7 +200,7 @@ export async function exportStructuredExcel(
 
     const ws = wb.addWorksheet(safeName, {
       views: [{ rightToLeft: true, showGridLines: true }],
-      properties: { defaultRowHeight: 22, tabColor: { argb: BRAND.teal } },
+      properties: { defaultRowHeight: 23, tabColor: { argb: BRAND.teal } },
       pageSetup: {
         orientation: colCount >= 7 ? 'landscape' : 'portrait',
         paperSize: 9, // A4
@@ -205,14 +212,17 @@ export async function exportStructuredExcel(
       },
     });
 
-    // 1. Title Banner (Row 1)
+    // 1. Title Banner (Row 1) — centered for balanced executive header
     ws.mergeCells(1, 1, 1, colCount);
     const titleCell = ws.getCell(1, 1);
-    titleCell.value = `${sheet.companyName || 'حسابداری مِه'}  |  ${sheet.reportTitle}`;
-    titleCell.font = { name: FONT_FAMILY, size: 13, bold: true, color: { argb: BRAND.white } };
-    titleCell.alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl', indent: 1 };
+    titleCell.value = `${sheet.companyName || 'حسابداری مِه'}   |   ${sheet.reportTitle}`;
+    titleCell.font = { name: FONT_FAMILY, size: 12.5, bold: true, color: { argb: BRAND.white } };
+    titleCell.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl', wrapText: true };
     titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND.teal } };
-    ws.getRow(1).height = 34;
+    for (let c = 1; c <= colCount; c++) {
+      ws.getCell(1, c).border = { top: TEAL_MED_BORDER, left: TEAL_THIN_BORDER, right: TEAL_THIN_BORDER };
+    }
+    ws.getRow(1).height = 36;
 
     // 2. Subtitle Bar (Row 2)
     ws.mergeCells(2, 1, 2, colCount);
@@ -224,17 +234,17 @@ export async function exportStructuredExcel(
     ]
       .filter(Boolean)
       .join('   •   ');
-    subCell.font = { name: FONT_FAMILY, size: 9.5, bold: false, color: { argb: BRAND.tealDark } };
-    subCell.alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl', indent: 1 };
+    subCell.font = { name: FONT_FAMILY, size: 9, bold: false, color: { argb: BRAND.tealDark } };
+    subCell.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl', wrapText: true };
     subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND.tealSoft } };
     for (let c = 1; c <= colCount; c++) {
       ws.getCell(2, c).border = { bottom: TEAL_MED_BORDER, left: TEAL_THIN_BORDER, right: TEAL_THIN_BORDER };
     }
-    ws.getRow(2).height = 24;
+    ws.getRow(2).height = 25;
 
     let currentRow = 3;
 
-    // 3. Styled Metadata / KPI Strip
+    // 3. Styled Metadata / KPI Strip (centered, wrapped, richText label + bold value)
     if (sheet.metaPairs && sheet.metaPairs.length > 0) {
       const pairs = sheet.metaPairs;
       const itemsPerRow = Math.min(pairs.length, colCount >= 8 ? 4 : colCount >= 4 ? 2 : 1);
@@ -242,7 +252,7 @@ export async function exportStructuredExcel(
       for (let i = 0; i < pairs.length; i += itemsPerRow) {
         const chunk = pairs.slice(i, i + itemsPerRow);
         const r = ws.getRow(currentRow);
-        r.height = 24;
+        r.height = 27;
         let colCursor = 1;
         chunk.forEach((pair, idx) => {
           const endCol = idx === chunk.length - 1 ? colCount : Math.min(colCount, colCursor + span - 1);
@@ -254,10 +264,20 @@ export async function exportStructuredExcel(
             typeof pair.value === 'number'
               ? pair.value.toLocaleString('en-US', { maximumFractionDigits: 2 })
               : String(pair.value);
-          cell.value = `${pair.label}:  ${valDisplay}`;
-          cell.font = { name: FONT_FAMILY, size: 9.5, bold: true, color: { argb: BRAND.ink } };
+          cell.value = {
+            richText: [
+              {
+                text: `${pair.label}:  `,
+                font: { name: FONT_FAMILY, size: 8.8, bold: false, color: { argb: BRAND.muted } },
+              },
+              {
+                text: valDisplay,
+                font: { name: FONT_FAMILY, size: 9.5, bold: true, color: { argb: BRAND.tealDark } },
+              },
+            ],
+          };
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND.paperBg } };
-          cell.alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl', indent: 1 };
+          cell.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl', wrapText: true };
           for (let c = colCursor; c <= endCol; c++) {
             ws.getCell(currentRow, c).border = {
               top: THIN_BORDER,
@@ -273,20 +293,48 @@ export async function exportStructuredExcel(
     }
 
     // Spacer Row
-    ws.getRow(currentRow).height = 9;
+    ws.getRow(currentRow).height = 8;
     currentRow++;
 
-    // 4. Table Header Row
+    // Column letter helper (1 -> A, 27 -> AA)
+    const colToLetter = (n: number): string => {
+      let s = '';
+      let num = n;
+      while (num > 0) {
+        const rem = (num - 1) % 26;
+        s = String.fromCharCode(65 + rem) + s;
+        num = Math.floor((num - 1) / 26);
+      }
+      return s;
+    };
+
+    const findColIdx = (keys: string[]): number =>
+      sheet.columns.findIndex((c) => keys.includes(c.key));
+
+    const inQtyIdx = findColIdx(['inQty', 'inQuantity', 'inflow']);
+    const outQtyIdx = findColIdx(['outQty', 'outQuantity', 'outflow']);
+    const runningBalIdx = findColIdx(['runningBalance', 'remainingQuantity']);
+    const sumInitIdx = findColIdx(['initialStock']);
+    const sumInIdx = findColIdx(['periodInQty']);
+    const sumOutIdx = findColIdx(['totalOutQty']);
+    const sumCurIdx = findColIdx(['currentStock']);
+
+    const isMovementLedger =
+      inQtyIdx >= 0 && outQtyIdx >= 0 && runningBalIdx >= 0;
+    const isProductSummary =
+      !isMovementLedger && sumInitIdx >= 0 && sumInIdx >= 0 && sumOutIdx >= 0 && sumCurIdx >= 0;
+
+    // 4. Table Header Row (always centered horizontally & vertically)
     const headerRowIdx = currentRow;
     const headerRow = ws.getRow(headerRowIdx);
-    headerRow.height = 28;
+    headerRow.height = 35;
     sheet.columns.forEach((col, i) => {
       const cell = headerRow.getCell(i + 1);
       cell.value = col.header;
-      cell.font = { name: FONT_FAMILY, size: 9.5, bold: true, color: { argb: BRAND.white } };
+      cell.font = { name: FONT_FAMILY, size: 9.2, bold: true, color: { argb: BRAND.white } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND.tealDark } };
       cell.alignment = {
-        horizontal: col.align === 'left' ? 'left' : col.align === 'center' ? 'center' : 'right',
+        horizontal: 'center',
         vertical: 'middle',
         wrapText: true,
         readingOrder: 'rtl',
@@ -300,7 +348,7 @@ export async function exportStructuredExcel(
     });
     currentRow++;
 
-    // 5. Data Rows with Zebra Striping + Semantic Accents + Full Thin Borders
+    // 5. Data Rows with Zebra Striping + Semantic Accents + Full Thin Borders + Live Balance Formulas
     const dataStartRowIdx = currentRow;
     if (sheet.rows.length === 0) {
       ws.mergeCells(currentRow, 1, currentRow, colCount);
@@ -312,21 +360,43 @@ export async function exportStructuredExcel(
       for (let c = 1; c <= colCount; c++) {
         ws.getCell(currentRow, c).border = { top: THIN_BORDER, bottom: THIN_BORDER, left: THIN_BORDER, right: THIN_BORDER };
       }
-      ws.getRow(currentRow).height = 28;
+      ws.getRow(currentRow).height = 30;
       currentRow++;
     } else {
       sheet.rows.forEach((rowObj, rIdx) => {
-        const row = ws.getRow(currentRow);
-        row.height = 23;
+        const excelRow = currentRow;
+        const row = ws.getRow(excelRow);
+        row.height = 24;
         const isAlt = rIdx % 2 === 1;
         const defaultBg = isAlt ? BRAND.zebraBg : BRAND.white;
 
         sheet.columns.forEach((col, cIdx) => {
           const cell = row.getCell(cIdx + 1);
           const raw = rowObj[col.key];
-          if (raw === null || raw === undefined || raw === '') {
+          const isNumeric =
+            (col.format === 'number' || col.format === 'decimal') &&
+            typeof raw === 'number' &&
+            Number.isFinite(raw);
+
+          if (isMovementLedger && cIdx === runningBalIdx && typeof raw === 'number' && Number.isFinite(raw)) {
+            const inL = colToLetter(inQtyIdx + 1);
+            const outL = colToLetter(outQtyIdx + 1);
+            const balL = colToLetter(runningBalIdx + 1);
+            const formula =
+              rIdx === 0
+                ? `${inL}${excelRow}-${outL}${excelRow}`
+                : `${balL}${excelRow - 1}+${inL}${excelRow}-${outL}${excelRow}`;
+            cell.value = { formula, result: raw };
+            cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
+          } else if (isProductSummary && cIdx === sumCurIdx && typeof raw === 'number' && Number.isFinite(raw)) {
+            const initL = colToLetter(sumInitIdx + 1);
+            const inL = colToLetter(sumInIdx + 1);
+            const outL = colToLetter(sumOutIdx + 1);
+            cell.value = { formula: `${initL}${excelRow}+${inL}${excelRow}-${outL}${excelRow}`, result: raw };
+            cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
+          } else if (raw === null || raw === undefined || raw === '') {
             cell.value = '';
-          } else if ((col.format === 'number' || col.format === 'decimal') && typeof raw === 'number' && Number.isFinite(raw)) {
+          } else if (isNumeric) {
             cell.value = raw;
             cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
           } else {
@@ -351,11 +421,12 @@ export async function exportStructuredExcel(
             textColor = BRAND.blueText;
             isBold = true;
           } else if (tone === 'balance') {
-            bgColor = BRAND.paperBg;
-            textColor = BRAND.ink;
+            bgColor = 'FFF4F9F8';
+            textColor = BRAND.tealDark;
             isBold = true;
           }
 
+          const hAlign = resolveExcelHorizontalAlign(col);
           cell.font = {
             name: FONT_FAMILY,
             size: 9.2,
@@ -364,7 +435,7 @@ export async function exportStructuredExcel(
           };
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgColor } };
           cell.alignment = {
-            horizontal: col.align === 'left' ? 'left' : col.align === 'center' ? 'center' : 'right',
+            horizontal: hAlign,
             vertical: 'middle',
             wrapText: true,
             readingOrder: col.format === 'number' || col.format === 'decimal' ? 'ltr' : 'rtl',
@@ -381,25 +452,47 @@ export async function exportStructuredExcel(
     }
     const dataEndRowIdx = currentRow - 1;
 
-    // 6. Totals Row
+    // 6. Totals Row with Live Excel Formulas (=SUBTOTAL(9,...) & live net balance)
     if (sheet.totalsRow) {
-      const totRow = ws.getRow(currentRow);
-      totRow.height = 26;
+      const totExcelRow = currentRow;
+      const totRow = ws.getRow(totExcelRow);
+      totRow.height = 28;
+      const hasData = sheet.rows.length > 0 && dataEndRowIdx >= dataStartRowIdx;
+
       sheet.columns.forEach((col, cIdx) => {
         const cell = totRow.getCell(cIdx + 1);
         const raw = sheet.totalsRow?.[col.key];
-        if (raw === null || raw === undefined || raw === '') {
+        const colLetter = colToLetter(cIdx + 1);
+        const isNumericTotal =
+          (col.format === 'number' || col.format === 'decimal') &&
+          typeof raw === 'number' &&
+          Number.isFinite(raw);
+        const isRunningBalCol = col.key === 'runningBalance' || col.key === 'remainingQuantity';
+
+        if (hasData && isMovementLedger && cIdx === runningBalIdx && isNumericTotal) {
+          const inL = colToLetter(inQtyIdx + 1);
+          const outL = colToLetter(outQtyIdx + 1);
+          cell.value = { formula: `${inL}${totExcelRow}-${outL}${totExcelRow}`, result: raw };
+          cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
+        } else if (hasData && isNumericTotal && col.key !== 'idx' && !isRunningBalCol) {
+          cell.value = {
+            formula: `SUBTOTAL(9,${colLetter}${dataStartRowIdx}:${colLetter}${dataEndRowIdx})`,
+            result: raw,
+          };
+          cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
+        } else if (raw === null || raw === undefined || raw === '') {
           cell.value = '';
-        } else if ((col.format === 'number' || col.format === 'decimal') && typeof raw === 'number' && Number.isFinite(raw)) {
+        } else if (isNumericTotal) {
           cell.value = raw;
           cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
         } else {
           cell.value = raw;
         }
-        cell.font = { name: FONT_FAMILY, size: 9.5, bold: true, color: { argb: BRAND.tealDark } };
+        const hAlign = resolveExcelHorizontalAlign(col);
+        cell.font = { name: FONT_FAMILY, size: 9.4, bold: true, color: { argb: BRAND.tealDark } };
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND.tealSoft } };
         cell.alignment = {
-          horizontal: col.align === 'left' ? 'left' : col.align === 'center' ? 'center' : 'right',
+          horizontal: hAlign,
           vertical: 'middle',
           wrapText: true,
           readingOrder: col.format === 'number' || col.format === 'decimal' ? 'ltr' : 'rtl',
@@ -423,11 +516,11 @@ export async function exportStructuredExcel(
       footCell.value = sheet.footerNote;
       footCell.font = { name: FONT_FAMILY, size: 9, italic: true, color: { argb: BRAND.muted } };
       footCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BRAND.paperBg } };
-      footCell.alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl', indent: 1 };
+      footCell.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl', wrapText: true };
       for (let c = 1; c <= colCount; c++) {
         ws.getCell(currentRow, c).border = { top: THIN_BORDER, bottom: THIN_BORDER, left: THIN_BORDER, right: THIN_BORDER };
       }
-      ws.getRow(currentRow).height = 22;
+      ws.getRow(currentRow).height = 24;
     }
 
     // Auto-Filter & Freeze Header Row
@@ -447,19 +540,19 @@ export async function exportStructuredExcel(
       },
     ];
 
-    // Auto-calculate generous column widths (avoiding any clipped Persian labels)
+    // Auto-calculate generous column widths (including space for AutoFilter dropdown arrow)
     sheet.columns.forEach((col, cIdx) => {
-      let maxW = Math.max(estimateCharWidth(col.header) + 4, col.width || 12);
+      let maxW = Math.max(estimateCharWidth(col.header) + 8, col.width || 13);
       sheet.rows.slice(0, 400).forEach((rowObj) => {
         const v = rowObj[col.key];
-        const w = estimateCharWidth(v) + 4;
+        const w = estimateCharWidth(v) + 5;
         if (w > maxW) maxW = w;
       });
       if (sheet.totalsRow) {
-        const tw = estimateCharWidth(sheet.totalsRow[col.key]) + 5;
+        const tw = estimateCharWidth(sheet.totalsRow[col.key]) + 6;
         if (tw > maxW) maxW = tw;
       }
-      ws.getColumn(cIdx + 1).width = Math.min(Math.max(maxW, 10), 44);
+      ws.getColumn(cIdx + 1).width = Math.min(Math.max(maxW, 12), 48);
     });
   });
 
@@ -478,41 +571,62 @@ function escapeHtml(input: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function resolveHtmlAlign(col: ExportColumn): 'right' | 'center' | 'left' {
+  if (col.align === 'center') return 'center';
+  if (col.format === 'number' || col.format === 'decimal') return 'center';
+  if (col.align === 'left') return 'center';
+  return 'right';
+}
+
 function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): string {
   const orientation = report.landscape ? 'A4 landscape' : 'A4 portrait';
   const dateStr = getCurrentShamsiDate();
   const widthStyle = forCanvas ? (report.landscape ? 'width: 1122px;' : 'width: 794px;') : 'width: 100%;';
 
-  const metaHtml =
-    report.metaPairs && report.metaPairs.length > 0
-      ? `<div class="meta-grid">${report.metaPairs
+  // Use crisp semantic HTML <table> for metadata so html2canvas centers every cell accurately
+  const metaPairs = report.metaPairs || [];
+  let metaHtml = '';
+  if (metaPairs.length > 0) {
+    const perRow = Math.min(metaPairs.length, 4);
+    const metaRows: string[] = [];
+    for (let i = 0; i < metaPairs.length; i += perRow) {
+      const chunk = metaPairs.slice(i, i + perRow);
+      const tdWidth = `${Math.floor(100 / perRow)}%`;
+      metaRows.push(
+        `<tr>${chunk
           .map(
             (m) =>
-              `<div class="meta-item"><span class="meta-label">${escapeHtml(
-                m.label
-              )}:</span> <strong>${escapeHtml(String(m.value))}</strong></div>`
+              `<td style="width:${tdWidth};" class="meta-td">
+                <span class="meta-label">${escapeHtml(m.label)}:</span>
+                <strong class="meta-val">${escapeHtml(String(m.value))}</strong>
+              </td>`
           )
-          .join('')}</div>`
-      : '';
+          .join('')}</tr>`
+      );
+    }
+    metaHtml = `<table class="meta-table"><tbody>${metaRows.join('')}</tbody></table>`;
+  }
 
+  // Use crisp <table> for summary KPI cards so Persian numbers + units keep natural RTL order ("25 کیلوگرم")
+  const summaryCards = report.summaryCards || [];
   const summaryHtml =
-    report.summaryCards && report.summaryCards.length > 0
-      ? `<div class="summary-strip">${report.summaryCards
+    summaryCards.length > 0
+      ? `<table class="summary-table"><tbody><tr>${summaryCards
           .map(
             (c) =>
-              `<div class="summary-cell tone-${c.tone || 'default'}">
+              `<td class="summary-cell tone-${c.tone || 'default'}" style="width:${(
+                100 / summaryCards.length
+              ).toFixed(2)}%;">
                 <div class="summary-label">${escapeHtml(c.label)}</div>
                 <div class="summary-val">${escapeHtml(c.value)}</div>
-              </div>`
+              </td>`
           )
-          .join('')}</div>`
+          .join('')}</tr></tbody></table>`
       : '';
 
+  // All table headers centered for clean symmetry
   const headHtml = `<tr>${report.columns
-    .map(
-      (col) =>
-        `<th class="align-${col.align || 'right'}">${escapeHtml(col.header)}</th>`
-    )
+    .map((col) => `<th class="align-center">${escapeHtml(col.header)}</th>`)
     .join('')}</tr>`;
 
   const bodyHtml =
@@ -527,9 +641,12 @@ function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): 
                   const isNumeric = col.format === 'number' || col.format === 'decimal';
                   const tone = detectSemanticTone(col, row[col.key]);
                   const toneClass = tone ? `cell-${tone}` : '';
-                  return `<td class="align-${col.align || 'right'} ${
-                    isNumeric ? 'mono' : ''
-                  } ${toneClass}">${escapeHtml(text)}</td>`;
+                  const hAlign = resolveHtmlAlign(col);
+                  return `<td class="align-${hAlign} ${
+                    isNumeric ? 'mono num-cell' : ''
+                  } ${toneClass}">${
+                    isNumeric && text !== '-' ? `<bdi dir="ltr">${escapeHtml(text)}</bdi>` : escapeHtml(text)
+                  }</td>`;
                 })
                 .join('')}</tr>`
           )
@@ -544,18 +661,21 @@ function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): 
               ? ''
               : formatCellValueForDisplay(val, col.format);
           const isNumeric = col.format === 'number' || col.format === 'decimal';
-          return `<td class="align-${col.align || 'right'} ${
-            isNumeric ? 'mono' : ''
-          }">${escapeHtml(text)}</td>`;
+          const hAlign = resolveHtmlAlign(col);
+          return `<td class="align-${hAlign} ${
+            isNumeric ? 'mono num-cell' : ''
+          }">${
+            isNumeric && text ? `<bdi dir="ltr">${escapeHtml(text)}</bdi>` : escapeHtml(text)
+          }</td>`;
         })
         .join('')}</tr></tfoot>`
     : '';
 
   const sigHtml = report.signatures
-    ? `<div class="signatures">
-        <div>${escapeHtml(report.signatures[0])}</div>
-        <div>${escapeHtml(report.signatures[1])}</div>
-      </div>`
+    ? `<table class="signatures-table"><tbody><tr>
+        <td><div class="sig-line">${escapeHtml(report.signatures[0])}</div></td>
+        <td><div class="sig-line">${escapeHtml(report.signatures[1])}</div></td>
+      </tr></tbody></table>`
     : '';
 
   return `<!DOCTYPE html>
@@ -563,7 +683,9 @@ function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): 
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHtml(report.reportTitle)} - ${escapeHtml(report.companyName)}</title>
-  <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     @page {
       size: ${orientation};
@@ -572,17 +694,23 @@ function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): 
     * {
       box-sizing: border-box;
       font-family: 'Vazirmatn', 'Tahoma', 'Segoe UI', sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
-    body {
+    html, body {
       margin: 0;
-      padding: ${forCanvas ? '18px' : '0'};
+      padding: ${forCanvas ? '16px' : '0'};
       color: #171717;
       background: #ffffff;
       font-size: 10.5px;
       line-height: 1.5;
+      direction: rtl;
       ${widthStyle}
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
     }
     .doc-frame {
       border: 1.5px solid #0F5C52;
@@ -590,173 +718,231 @@ function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): 
       overflow: hidden;
       background: #ffffff;
     }
-    .doc-banner {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+    .banner-table {
+      width: 100%;
       background: #0F5C52;
       color: #ffffff;
-      padding: 12px 16px;
-      gap: 12px;
+      border-bottom: 2px solid #0B463E;
+    }
+    .banner-table td {
+      padding: 13px 16px;
+      vertical-align: middle;
+      border: none;
+    }
+    .banner-right {
+      width: 24%;
+      text-align: right;
+    }
+    .banner-center {
+      width: 52%;
+      text-align: center;
+    }
+    .banner-left {
+      width: 24%;
+      text-align: left;
+      font-size: 9.8px;
+      line-height: 1.7;
+      white-space: nowrap;
     }
     .company-name {
       font-size: 14.5px;
       font-weight: 800;
+      line-height: 1.4;
     }
     .company-sub {
       font-size: 9.5px;
-      opacity: 0.88;
+      color: #DDF0EC;
       margin-top: 2px;
     }
     .report-title {
       font-size: 14px;
       font-weight: 800;
+      line-height: 1.45;
       text-align: center;
     }
     .report-sub {
-      font-size: 9.8px;
-      opacity: 0.9;
-      margin-top: 2px;
+      font-size: 9.5px;
+      color: #E6F4F1;
+      margin-top: 3px;
       text-align: center;
-    }
-    .header-meta {
-      text-align: left;
-      font-size: 9.8px;
-      white-space: nowrap;
-      opacity: 0.95;
     }
     .doc-body {
       padding: 12px 14px 14px;
     }
-    .meta-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px 12px;
+    .meta-table {
+      width: 100%;
+      margin-bottom: 10px;
       background: #FBFBF9;
-      border: 1px solid #D4D4CC;
-      border-radius: 6px;
-      padding: 8px 10px;
-      margin-bottom: 10px;
-      font-size: 10px;
+      border: 1px solid #D4DCD9;
+      border-collapse: collapse;
     }
-    .meta-label { color: #5C5C57; }
-    .summary-strip {
-      display: grid;
-      grid-template-columns: repeat(${Math.min(Math.max(report.summaryCards?.length || 1, 1), 4)}, minmax(0, 1fr));
-      border: 1px solid #C6E2DC;
-      border-radius: 6px;
-      overflow: hidden;
-      margin-bottom: 10px;
+    .meta-td {
+      padding: 7px 10px;
+      border: 1px solid #E2E8E5;
+      text-align: center;
+      vertical-align: middle;
+      font-size: 9.8px;
+      line-height: 1.5;
+    }
+    .meta-label {
+      color: #5C5C57;
+      margin-left: 4px;
+    }
+    .meta-val {
+      color: #0B463E;
+      font-weight: 700;
+    }
+    .summary-table {
+      width: 100%;
+      margin-bottom: 11px;
+      border-collapse: collapse;
+      border: 1px solid #B8D9D2;
       background: #ECF5F3;
     }
     .summary-cell {
-      padding: 8px 10px;
-      border-left: 1px solid #C6E2DC;
+      padding: 9px 10px;
+      border: 1px solid #C6E2DC;
+      text-align: center;
+      vertical-align: middle;
     }
-    .summary-cell:last-child { border-left: none; }
-    .summary-label { font-size: 9.5px; color: #0B463E; }
+    .summary-label {
+      font-size: 9.5px;
+      font-weight: 600;
+      color: #0B463E;
+      line-height: 1.4;
+    }
     .summary-val {
-      font-size: 12px;
+      font-size: 13px;
       font-weight: 800;
-      margin-top: 2px;
+      margin-top: 3px;
+      line-height: 1.4;
+      direction: rtl;
+      text-align: center;
       font-variant-numeric: tabular-nums;
-      direction: ltr;
-      text-align: right;
+      color: #171717;
     }
     .tone-positive .summary-val { color: #0F5C52; }
     .tone-negative .summary-val { color: #B91C1C; }
     .tone-accent .summary-val { color: #0B463E; }
-    table {
+    .data-table {
       width: 100%;
       border-collapse: collapse;
-      border: 1px solid #C6E2DC;
-      font-size: 9.6px;
+      border: 1.5px solid #0F5C52;
+      font-size: 9.8px;
     }
-    thead { display: table-header-group; }
-    tfoot { display: table-row-group; }
-    tr { page-break-inside: avoid; }
-    th {
+    .data-table thead { display: table-header-group; }
+    .data-table tfoot { display: table-row-group; }
+    .data-table tr { page-break-inside: avoid; }
+    .data-table th {
       background: #0B463E;
       color: #ffffff;
       font-weight: 700;
-      padding: 7px 6px;
-      border: 1px solid #1E6E63;
-      white-space: nowrap;
-    }
-    td {
-      padding: 5.5px 6px;
-      border: 1px solid #DFDFD8;
+      font-size: 9.5px;
+      line-height: 1.5;
+      padding: 9px 6px;
+      border: 1px solid #1C6B60;
+      text-align: center;
       vertical-align: middle;
+      white-space: normal;
     }
-    tr.alt-row td { background: #F7F8F7; }
-    td.cell-in { background: #ECF5F3 !important; color: #0F5C52; font-weight: 700; }
-    td.cell-out { background: #FEF2F2 !important; color: #B91C1C; font-weight: 700; }
-    td.cell-transfer { background: #EFF6FF !important; color: #1D4ED8; font-weight: 700; }
-    td.cell-balance { font-weight: 700; }
-    tfoot td {
+    .data-table td {
+      padding: 7px 6px;
+      line-height: 1.5;
+      border: 1px solid #D4DCD9;
+      vertical-align: middle;
+      color: #171717;
+    }
+    .data-table tr.alt-row td { background: #F7FAF9; }
+    .data-table td.cell-in { background: #ECF5F3; color: #0F5C52; font-weight: 700; }
+    .data-table td.cell-out { background: #FEF2F2; color: #B91C1C; font-weight: 700; }
+    .data-table td.cell-transfer { background: #EFF6FF; color: #1D4ED8; font-weight: 700; }
+    .data-table td.cell-balance { background: #F4F9F8; color: #0B463E; font-weight: 700; }
+    .data-table tfoot td {
       background: #ECF5F3;
       color: #0B463E;
       font-weight: 800;
+      font-size: 9.8px;
       border-top: 2px solid #0F5C52;
       border-bottom: 2px solid #0F5C52;
-      padding: 7px 6px;
+      border-left: 1px solid #B8D9D2;
+      border-right: 1px solid #B8D9D2;
+      padding: 8px 6px;
+      vertical-align: middle;
     }
-    .align-right { text-align: right; }
+    .align-right { text-align: right; padding-right: 8px; }
     .align-center { text-align: center; }
-    .align-left { text-align: left; }
+    .align-left { text-align: left; padding-left: 8px; }
     .mono {
       font-variant-numeric: tabular-nums;
-      font-family: 'Vazirmatn', ui-monospace, monospace;
+      font-family: 'Vazirmatn', 'Tahoma', sans-serif;
       white-space: nowrap;
+    }
+    .num-cell {
+      letter-spacing: 0.01em;
     }
     .empty-cell {
       text-align: center;
-      padding: 20px;
+      padding: 22px;
       color: #8A8A82;
     }
     .footer-note {
       margin-top: 10px;
-      padding: 7px 10px;
+      padding: 8px 12px;
       background: #FBFBF9;
-      border: 1px solid #E5E5DF;
+      border: 1px solid #DCE3E0;
       border-radius: 5px;
-      font-size: 9.8px;
+      font-size: 9.6px;
       color: #3F3F3B;
-    }
-    .signatures {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 24px;
-      margin-top: 22px;
-      padding-top: 10px;
-      border-top: 1px dashed #D4D4CC;
       text-align: center;
-      font-size: 10.5px;
-      font-weight: 600;
+      line-height: 1.5;
+    }
+    .signatures-table {
+      width: 100%;
+      margin-top: 22px;
+      border-top: 1px dashed #C8D2CE;
+    }
+    .signatures-table td {
+      width: 50%;
+      padding: 16px 20px 6px;
+      text-align: center;
+      vertical-align: middle;
+      font-size: 10.2px;
+      font-weight: 700;
       color: #3F3F3B;
+      border: none;
+    }
+    .sig-line {
+      display: inline-block;
+      min-width: 190px;
+      padding-bottom: 26px;
+      border-bottom: 1px solid #CBD5D2;
     }
   </style>
 </head>
 <body>
   <div class="doc-frame">
-    <div class="doc-banner">
-      <div>
-        <div class="company-name">${escapeHtml(report.companyName || 'حسابداری مِه')}</div>
-        <div class="company-sub">سامانه یکپارچه حسابداری و انبارداری</div>
-      </div>
-      <div>
-        <div class="report-title">${escapeHtml(report.reportTitle)}</div>
-        ${report.subtitle ? `<div class="report-sub">${escapeHtml(report.subtitle)}</div>` : ''}
-      </div>
-      <div class="header-meta">
-        <div>تاریخ گزارش: <strong>${escapeHtml(dateStr)}</strong></div>
-        <div>تعداد ردیف: <strong>${report.rows.length}</strong></div>
-      </div>
-    </div>
+    <table class="banner-table">
+      <tbody>
+        <tr>
+          <td class="banner-right">
+            <div class="company-name">${escapeHtml(report.companyName || 'حسابداری مِه')}</div>
+            <div class="company-sub">سامانه یکپارچه حسابداری و انبارداری</div>
+          </td>
+          <td class="banner-center">
+            <div class="report-title">${escapeHtml(report.reportTitle)}</div>
+            ${report.subtitle ? `<div class="report-sub">${escapeHtml(report.subtitle)}</div>` : ''}
+          </td>
+          <td class="banner-left">
+            <div>تاریخ گزارش: <strong>${escapeHtml(dateStr)}</strong></div>
+            <div>تعداد ردیف: <strong>${report.rows.length}</strong></div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
     <div class="doc-body">
       ${metaHtml}
       ${summaryHtml}
-      <table>
+      <table class="data-table">
         <thead>${headHtml}</thead>
         <tbody>${bodyHtml}</tbody>
         ${footHtml}
@@ -807,15 +993,15 @@ export function printStructuredReport(report: PdfReportDefinition): void {
   };
 
   if (iframe.contentDocument?.fonts?.ready) {
-    iframe.contentDocument.fonts.ready.then(() => setTimeout(triggerPrint, 180));
+    iframe.contentDocument.fonts.ready.then(() => setTimeout(triggerPrint, 220));
   } else {
-    setTimeout(triggerPrint, 350);
+    setTimeout(triggerPrint, 450);
   }
 }
 
 /**
- * Directly generates and downloads a real PDF file (.pdf) with crisp RTL Persian
- * typography matching the «حسابداری مِه» visual design (never opens a print dialog).
+ * Directly generates and downloads a razor-sharp PDF file (.pdf) with crisp RTL Persian
+ * typography using 3x lossless PNG canvas capture matching the «حسابداری مِه» design.
  * Falls back to printing only if canvas rendering fails in an unsupported environment.
  */
 export async function exportStructuredPdf(report: PdfReportDefinition): Promise<void> {
@@ -839,21 +1025,39 @@ export async function exportStructuredPdf(report: PdfReportDefinition): Promise<
     doc.write(html);
     doc.close();
 
-    // Wait for fonts & layout
+    // Ensure Vazirmatn weights load completely before rasterizing so text never shifts or blurs
     await new Promise<void>((resolve) => {
-      if (doc.fonts?.ready) {
-        doc.fonts.ready.then(() => setTimeout(resolve, 250));
-      } else {
-        setTimeout(resolve, 450);
-      }
+      const waitFonts = async () => {
+        try {
+          if (doc.fonts?.load) {
+            await Promise.allSettled([
+              doc.fonts.load('400 11px Vazirmatn'),
+              doc.fonts.load('600 11px Vazirmatn'),
+              doc.fonts.load('700 11px Vazirmatn'),
+              doc.fonts.load('800 14px Vazirmatn'),
+            ]);
+          }
+          if (doc.fonts?.ready) {
+            await doc.fonts.ready;
+          }
+        } catch {
+          // Proceed safely even if font API is restricted
+        }
+        setTimeout(resolve, 260);
+      };
+      void waitFonts();
     });
 
     const contentEl = doc.body;
-    const fullHeight = Math.max(contentEl.scrollHeight, 400);
+    const fullHeight = Math.max(contentEl.scrollHeight, 360);
     iframe.style.height = `${fullHeight + 40}px`;
 
+    // Use crisp 3x scale (safely clamped to prevent exceeding browser max canvas dimensions)
+    const maxDim = Math.max(targetWidthPx, fullHeight);
+    const captureScale = maxDim * 3 <= 14000 ? 3 : maxDim * 2 <= 14000 ? 2 : 1.5;
+
     const canvas = await html2canvas(contentEl, {
-      scale: 2,
+      scale: captureScale,
       useCORS: true,
       backgroundColor: '#ffffff',
       width: targetWidthPx,
@@ -866,7 +1070,7 @@ export async function exportStructuredPdf(report: PdfReportDefinition): Promise<
     const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4', compress: true });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
-    const marginMm = 6;
+    const marginMm = 7;
     const usableW = pageW - marginMm * 2;
     const usableH = pageH - marginMm * 2;
 
@@ -886,6 +1090,8 @@ export async function exportStructuredPdf(report: PdfReportDefinition): Promise<
       if (ctx) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(
           canvas,
           0,
@@ -898,10 +1104,11 @@ export async function exportStructuredPdf(report: PdfReportDefinition): Promise<
           sliceHeightPx
         );
       }
-      const imgData = pageCanvas.toDataURL('image/jpeg', 0.94);
+      // Lossless PNG keeps Persian text and 1px table borders razor-sharp with zero JPEG halos
+      const imgData = pageCanvas.toDataURL('image/png');
       const sliceHeightMm = sliceHeightPx / pxPerMm;
       if (pageIndex > 0) pdf.addPage();
-      pdf.addImage(imgData, 'JPEG', marginMm, marginMm, usableW, sliceHeightMm, undefined, 'FAST');
+      pdf.addImage(imgData, 'PNG', marginMm, marginMm, usableW, sliceHeightMm, undefined, 'FAST');
       yOffsetPx += sliceHeightPx;
       pageIndex++;
     }

@@ -498,18 +498,25 @@ export interface Warehouse {
 
 export type FabricPackageType = 'roll' | 'compact'; // طاقه | کامپکت
 export type FabricLabelStatus = 'in_stock' | 'reserved' | 'dispatched' | 'adjusted_out';
+export type FabricCoreType = 'wood' | 'cardboard' | 'plastic' | 'none'; // چوب | لوله مقوایی | پلاستیک | بدون مغزی
 
 export interface FabricLabel {
   id: string;
   qrCode: string; // کد یکتای QR قابل اسکن با گوشی و بارکدخوان
-  referenceCode?: string; // کد ارجاع کوتاه قابل جستجو و رهگیری زیر بارکد
+  referenceCode?: string; // کد ارجاع ساختاریافته (کالا-رنگ-وزن‌خالص-سریال) زیر بارکد
   productId: string;
   productCode?: string;
   productTitle: string;
   packageType: FabricPackageType;
   colorName: string;
   colorCode?: string;
-  weightKg: number; // وزن دقیق بر حسب کیلوگرم
+  weightKg: number; // وزن خالص دقیق بر حسب کیلوگرم (مبنای موجودی، فاکتور و بارکد)
+  grossWeightKg?: number; // وزن ناخالص روی باسکول (کیلوگرم)
+  coreWeightKg?: number; // وزن چوب / لوله مقوایی / بوبین داخل طاقه (کیلوگرم)
+  nylonWeightKg?: number; // وزن نایلون / بسته‌بندی (کیلوگرم)
+  otherTareWeightKg?: number; // سایر کسورات وزن (کیلوگرم)
+  tareWeightKg?: number; // مجموع کل کسورات وزن (کیلوگرم)
+  coreType?: FabricCoreType; // نوع مغزی داخل طاقه
   meterage?: number;
   lotNumber?: string; // شماره پارت / بچ رنگرزی
   warehouseId: string;
@@ -552,7 +559,13 @@ export interface WarehouseReceiptItem {
   secondaryUnit?: string;
   packageType: FabricPackageType | 'carton' | 'unit';
   packageCount: number; // تعداد طاقه / کامپکت / کارتن
-  weightKg: number; // وزن دقیق (کیلوگرم) یا مقدار
+  weightKg: number; // وزن خالص دقیق (کیلوگرم) یا مقدار
+  grossWeightKg?: number; // وزن ناخالص روی باسکول (کیلوگرم)
+  coreWeightKg?: number; // وزن مغزی چوب / لوله مقوایی (کیلوگرم)
+  nylonWeightKg?: number; // وزن نایلون / بسته‌بندی (کیلوگرم)
+  otherTareWeightKg?: number; // سایر کسورات (کیلوگرم)
+  tareWeightKg?: number; // مجموع کسورات وزن (کیلوگرم)
+  coreType?: FabricCoreType;
   colorName?: string;
   colorCode?: string;
   lotNumber?: string;

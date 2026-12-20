@@ -1,6 +1,203 @@
 import QRCode from 'qrcode';
 import JsBarcode from 'jsbarcode';
-import { FabricLabel, LabelTemplateSettings, Warehouse } from '../types/accounting';
+import { FabricCoreType, FabricLabel, LabelTemplateSettings, Warehouse } from '../types/accounting';
+
+const PRODUCT_SLUG_MAP: Record<string, string> = {
+  'غواصی': 'GHAVASI',
+  'مازراتی': 'MAZRATI',
+  'کرپ': 'KEREP',
+  'ملانژ': 'MELANJ',
+  'یکرو': '1RO',
+  'یک رو': '1RO',
+  'دورو': '2RO',
+  'دورویه': '2RO',
+  'دورس': 'DORS',
+  'پنبه': 'PANBE',
+  'پلی استر': 'POLY',
+  'پلی‌استر': 'POLY',
+  'اسپان': 'SPAN',
+  'ویسکوز': 'VISCOSE',
+  'لنین': 'LENIN',
+  'لینن': 'LENIN',
+  'مخمل': 'MAKHMAL',
+  'جین': 'JEAN',
+  'کشی': 'KESHI',
+  'ریون': 'REYON',
+  'تریکو': 'TRIKO',
+  'ساتن': 'SATEN',
+  'حریر': 'HARIR',
+  'گاباردین': 'GABARDN',
+  'کتان': 'KATAN',
+  'فلامنت': 'FILAMNT',
+  'بنگالین': 'BANGALN',
+  'پشمی': 'PASHMI',
+  'کشباف': 'KESHBAF',
+  'فانریپ': 'FANRIP',
+  'جودون': 'JODON',
+  'تترون': 'TETRON',
+  'پوپلیین': 'POPLIN',
+  'پوپلین': 'POPLIN',
+  'ابریشم': 'ABRISFM',
+  'آستر': 'ASTAR',
+  'استر': 'ASTAR',
+  'لایی': 'LAYI',
+  'فوتر': 'FOTER',
+  'بافت': 'BAFT',
+  'نخ': 'YARN',
+  'پارچه': 'FAB',
+};
+
+const COLOR_CODE_MAP: Record<string, string> = {
+  'سفید': 'WHT',
+  'مشکی': 'BLK',
+  'سیاه': 'BLK',
+  'سرمه‌ای': 'NVY',
+  'سرمه ای': 'NVY',
+  'سرمائی': 'NVY',
+  'طوسی روشن': 'LGRY',
+  'طوسی تیره': 'DGRY',
+  'طوسی': 'GRY',
+  'خاکستری': 'GRY',
+  'ذغالی': 'CHR',
+  'زغالی': 'CHR',
+  'کرم': 'CRM',
+  'بژ': 'BGE',
+  'شتری': 'CML',
+  'زرشکی': 'BRG',
+  'قرمز': 'RED',
+  'سبز یشمی': 'YSH',
+  'یشمی': 'YSH',
+  'سبز': 'GRN',
+  'آبی کاربنی': 'KBN',
+  'کاربنی': 'KBN',
+  'آبی': 'BLU',
+  'بنفش': 'PRP',
+  'بادمجانی': 'EGP',
+  'صورتی چرک': 'DPK',
+  'صورتی': 'PNK',
+  'قهوه‌ای': 'BRN',
+  'قهوه ای': 'BRN',
+  'زرد': 'YLW',
+  'نارنجی': 'ORG',
+  'خردلی': 'MST',
+  'فیروزه‌ای': 'TRQ',
+  'فیروزه ای': 'TRQ',
+  'طلایی': 'GLD',
+  'نقره‌ای': 'SLV',
+  'نقره ای': 'SLV',
+  'یاسی': 'LAV',
+  'زیتونی': 'OLV',
+  'کالباسی': 'KLP',
+  'شیری': 'SHR',
+  'نباتی': 'NBT',
+  'خام': 'RAW',
+  'چریکی': 'CMO',
+  'آسمانی': 'SKY',
+  'گلبهی': 'GLB',
+  'نسکافه‌ای': 'NSK',
+  'نسکافه ای': 'NSK',
+  'عنابی': 'ANB',
+};
+
+const PERSIAN_CHAR_MAP: Record<string, string> = {
+  ا: 'A', آ: 'A', أ: 'A', إ: 'A', ب: 'B', پ: 'P', ت: 'T', ط: 'T', ث: 'S', ص: 'S', س: 'S',
+  ج: 'J', چ: 'CH', ح: 'H', ه: 'H', خ: 'KH', د: 'D', ذ: 'Z', ز: 'Z', ض: 'Z', ظ: 'Z',
+  ر: 'R', ژ: 'ZH', ش: 'SH', ع: 'A', غ: 'GH', ف: 'F', ق: 'GH', ک: 'K', ك: 'K', گ: 'G',
+  ل: 'L', م: 'M', ن: 'N', و: 'V', ی: 'I', ي: 'I', ى: 'I', ء: '', ؤ: 'O', ئ: 'E',
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+  '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+};
+
+function transliterateToAsciiCode(raw: string, maxLen: number): string {
+  const cleaned = (raw || '').replace(/[\u200c\u200f\u200e]+/g, ' ').trim();
+  if (!cleaned) return '';
+  let out = '';
+  for (const ch of cleaned) {
+    if (/[A-Za-z0-9]/.test(ch)) {
+      out += ch.toUpperCase();
+    } else if (PERSIAN_CHAR_MAP[ch] !== undefined) {
+      out += PERSIAN_CHAR_MAP[ch];
+    }
+    if (out.length >= maxLen) break;
+  }
+  return out.slice(0, maxLen).toUpperCase();
+}
+
+export function getProductBarcodeSlug(productTitle?: string, productCode?: string): string {
+  const normalizedTitle = (productTitle || '').replace(/[\u200c]+/g, ' ').trim();
+  if (normalizedTitle) {
+    // Check full or word-level matches in dictionary (e.g. "غواصی سوپر" -> "GHAVASI")
+    for (const [fa, en] of Object.entries(PRODUCT_SLUG_MAP)) {
+      if (normalizedTitle === fa || normalizedTitle.startsWith(`${fa} `)) {
+        return en;
+      }
+    }
+    for (const [fa, en] of Object.entries(PRODUCT_SLUG_MAP)) {
+      if (fa.length >= 3 && normalizedTitle.includes(fa)) {
+        return en;
+      }
+    }
+    const firstWord = normalizedTitle.split(/\s+/)[0];
+    const translit = transliterateToAsciiCode(firstWord, 7);
+    if (translit.length >= 2) return translit;
+  }
+  const codeSlug = (productCode || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 6).toUpperCase();
+  return codeSlug || 'FAB';
+}
+
+export function getColorBarcodeSlug(colorName?: string): string {
+  const normalizedColor = (colorName || '').replace(/[\u200c]+/g, ' ').trim();
+  if (!normalizedColor) return 'STD';
+  if (COLOR_CODE_MAP[normalizedColor]) return COLOR_CODE_MAP[normalizedColor];
+  for (const [fa, en] of Object.entries(COLOR_CODE_MAP)) {
+    if (normalizedColor.includes(fa)) return en;
+  }
+  const translit = transliterateToAsciiCode(normalizedColor.split(/\s+/)[0], 4);
+  return translit || 'CLR';
+}
+
+export function formatWeightForBarcode(weightKg?: number): string {
+  const n = Number(weightKg) || 0;
+  if (n <= 0) return '0K';
+  const rounded = Math.round(n * 100) / 100;
+  const formatted = Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(2).replace(/0$/, '');
+  return `${formatted}K`;
+}
+
+/**
+ * Generates a unique, human-readable, barcode-safe structured code for a fabric roll/compact:
+ *   {PRODUCT_SLUG}-{COLOR_SLUG}-{NET_WEIGHT}K-{SEQ}
+ * Example: GHAVASI-BLK-24.5K-01
+ */
+export function generateStructuredFabricCode(params: {
+  productTitle?: string;
+  productCode?: string;
+  colorName?: string;
+  weightKg?: number;
+  seq?: number;
+}): string {
+  const prod = getProductBarcodeSlug(params.productTitle, params.productCode);
+  const color = getColorBarcodeSlug(params.colorName);
+  const weight = formatWeightForBarcode(params.weightKg);
+  const seqStr = String(Math.max(1, params.seq || 1)).padStart(2, '0');
+  return `${prod}-${color}-${weight}-${seqStr}`;
+}
+
+export const CORE_TYPE_OPTIONS: { id: FabricCoreType; label: string; defaultKg: number }[] = [
+  { id: 'wood', label: 'چوب داخل طاقه', defaultKg: 1.0 },
+  { id: 'cardboard', label: 'لوله مقوایی / کاغذی', defaultKg: 0.6 },
+  { id: 'plastic', label: 'لوله پلاستیکی / بوبین', defaultKg: 0.4 },
+  { id: 'none', label: 'بدون مغزی', defaultKg: 0 },
+];
+
+export const CORE_TYPE_LABELS: Record<FabricCoreType, string> = {
+  wood: 'چوب',
+  cardboard: 'مقوا/کاغذ',
+  plastic: 'پلاستیک',
+  none: 'بدون مغزی',
+};
 
 export interface WarehouseTreeNode {
   warehouse: Warehouse;
@@ -158,7 +355,7 @@ export function generateBarcode128DataUrl(text: string): string {
       displayValue: false,
       margin: 2,
       height: 44,
-      width: 1.8,
+      width: 1.65,
       lineColor: '#0f172a',
       background: '#ffffff',
     });
@@ -169,11 +366,17 @@ export function generateBarcode128DataUrl(text: string): string {
 }
 
 /**
- * Generates or returns a concise, human-readable, deterministic reference code
- * displayed directly under every barcode/QR and indexed across Cardex & traceability.
+ * Generates or returns the human-readable reference code displayed directly under
+ * every barcode/QR and indexed across Cardex & traceability.
+ * Structured labels use {PRODUCT}-{COLOR}-{WEIGHT}K-{SEQ} (e.g. GHAVASI-BLK-24.5K-01).
  */
-export function getLabelReferenceCode(lbl: Pick<FabricLabel, 'id' | 'qrCode' | 'referenceCode' | 'receiptNumber' | 'productCode'>): string {
+export function getLabelReferenceCode(
+  lbl: Pick<FabricLabel, 'id' | 'qrCode' | 'referenceCode' | 'receiptNumber' | 'productCode'>
+): string {
   if (lbl.referenceCode && lbl.referenceCode.trim()) return lbl.referenceCode.trim().toUpperCase();
+  if (lbl.qrCode && /^[A-Z0-9]+-[A-Z0-9]+-[0-9]+(?:\.[0-9]+)?K-\d+$/i.test(lbl.qrCode.trim())) {
+    return lbl.qrCode.trim().toUpperCase();
+  }
   const base = `${lbl.qrCode || ''}|${lbl.id || ''}`;
   let hash = 2166136261;
   for (let i = 0; i < base.length; i++) {

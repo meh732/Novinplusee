@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
-import type { FabricLabel, FabricPackageType, WarehouseReceipt } from '../../types/accounting';
+import type { FabricCoreType, FabricLabel, FabricPackageType, WarehouseReceipt } from '../../types/accounting';
 import {
   buildWarehouseTree,
   COMMON_FABRIC_COLORS,
+  CORE_TYPE_LABELS,
+  CORE_TYPE_OPTIONS,
   flattenWarehouseTree,
+  generateStructuredFabricCode,
   getWarehouseFullPath,
 } from '../../utils/warehouseUtils';
 import {
@@ -85,6 +88,11 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
   const [packageType, setPackageType] = useState<FabricPackageType | 'carton' | 'unit'>('roll');
   const [packageCount, setPackageCount] = useState<string>('1');
   const [weightInput, setWeightInput] = useState<string>('');
+  const [weighMode, setWeighMode] = useState<'gross_tare' | 'direct_net'>('gross_tare');
+  const [coreType, setCoreType] = useState<FabricCoreType>('cardboard');
+  const [coreWeightInput, setCoreWeightInput] = useState<string>('');
+  const [nylonWeightInput, setNylonWeightInput] = useState<string>('');
+  const [otherTareInput, setOtherTareInput] = useState<string>('');
   const [colorName, setColorName] = useState<string>('سفید');
   const [colorCode, setColorCode] = useState<string>('#f8fafc');
   const [lotNumber, setLotNumber] = useState<string>('');
@@ -148,6 +156,37 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
     () => warehouseReceipts.find((r) => r.id === activeReceiptId) || null,
     [warehouseReceipts, activeReceiptId]
   );
+
+  const parseDecimal = (raw: string): number => {
+    const normalized = (raw || '')
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+      .replace(/[,،\s]/g, '')
+      .replace('/', '.');
+    const n = parseFloat(normalized);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+
+  const liveInputKg = parseDecimal(weightInput);
+  const liveCoreKg = weighMode === 'gross_tare' && coreType !== 'none' ? parseDecimal(coreWeightInput) : 0;
+  const liveNylonKg = weighMode === 'gross_tare' ? parseDecimal(nylonWeightInput) : 0;
+  const liveOtherTareKg = weighMode === 'gross_tare' ? parseDecimal(otherTareInput) : 0;
+  const liveTotalTareKg = Number((liveCoreKg + liveNylonKg + liveOtherTareKg).toFixed(3));
+  const liveNetKg =
+    weighMode === 'gross_tare'
+      ? Number(Math.max(0, liveInputKg - liveTotalTareKg).toFixed(3))
+      : Number(liveInputKg.toFixed(3));
+
+  const previewBarcodeCode = useMemo(() => {
+    if (!selectedProduct || isYarnProduct(selectedProduct)) return '';
+    return generateStructuredFabricCode({
+      productTitle: selectedProduct.title,
+      productCode: selectedProduct.code,
+      colorName: colorName.trim() || 'سفید',
+      weightKg: liveNetKg > 0 ? liveNetKg : 0,
+      seq: 1,
+    });
+  }, [selectedProduct, colorName, liveNetKg]);
 
   const suppliersSorted = useMemo(() => {
     return [...contacts].sort((a, b) => {
@@ -257,15 +296,24 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
       return;
     }
 
-    // Parse Persian/Arabic/English decimal weight
-    const normalized = weightInput
-      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-      .replace(/[,،\s]/g, '')
-      .replace('/', '.');
-    const kg = parseFloat(normalized);
-    if (!Number.isFinite(kg) || kg <= 0) {
-      showNotice('error', 'وزن معتبر (کیلوگرم) وارد کنید.');
+    const inputKg = parseDecimal(weightInput);
+    if (inputKg <= 0) {
+      showNotice('error', weighMode === 'gross_tare' ? 'وزن ناخالص روی باسکول را وارد کنید.' : 'وزن معتبر (کیلوگرم) وارد کنید.');
+      weightInputRef.current?.focus();
+      return;
+    }
+
+    const coreKg = weighMode === 'gross_tare' && coreType !== 'none' ? parseDecimal(coreWeightInput) : 0;
+    const nylonKg = weighMode === 'gross_tare' ? parseDecimal(nylonWeightInput) : 0;
+    const otherTareKg = weighMode === 'gross_tare' ? parseDecimal(otherTareInput) : 0;
+    const totalTareKg = Number((coreKg + nylonKg + otherTareKg).toFixed(3));
+    const netKg = weighMode === 'gross_tare' ? Number((inputKg - totalTareKg).toFixed(3)) : Number(inputKg.toFixed(3));
+
+    if (netKg <= 0) {
+      showNotice(
+        'error',
+        `مجموع کسر وزن (${totalTareKg.toFixed(2)} kg) از وزن ناخالص (${inputKg.toFixed(2)} kg) بیشتر یا مساوی است. وزن خالص باید مثبت باشد.`
+      );
       weightInputRef.current?.focus();
       return;
     }
@@ -291,7 +339,13 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
       productId: selectedProduct.id,
       packageType,
       packageCount: packageType === 'roll' || packageType === 'compact' ? 1 : Math.max(1, parseInt(packageCount, 10) || 1),
-      weightKg: Number(kg.toFixed(3)),
+      weightKg: netKg,
+      grossWeightKg: weighMode === 'gross_tare' && totalTareKg > 0 ? Number(inputKg.toFixed(3)) : undefined,
+      coreWeightKg: coreKg > 0 ? coreKg : undefined,
+      nylonWeightKg: nylonKg > 0 ? nylonKg : undefined,
+      otherTareWeightKg: otherTareKg > 0 ? otherTareKg : undefined,
+      tareWeightKg: totalTareKg > 0 ? totalTareKg : undefined,
+      coreType: weighMode === 'gross_tare' && coreKg > 0 ? coreType : undefined,
       colorName: isYarnProduct(selectedProduct) ? undefined : colorName.trim() || 'سفید',
       colorCode: isYarnProduct(selectedProduct) ? undefined : colorCode,
       lotNumber: lotNumber.trim() || undefined,
@@ -304,9 +358,10 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
 
     setWeightInput('');
     if (res.label) {
+      const tareNote = totalTareKg > 0 ? ` (ناخالص ${inputKg.toFixed(2)} − کسر ${totalTareKg.toFixed(2)})` : '';
       showNotice(
         'success',
-        `وزن ${kg.toFixed(2)} کیلوگرم ثبت شد و لیبل QR «${res.label.qrCode}» برای انبار «${targetReceipt.warehousePath}» صادر گردید.`
+        `وزن خالص ${netKg.toFixed(2)} کیلوگرم${tareNote} ثبت شد و بارکد «${res.label.qrCode}» برای انبار «${targetReceipt.warehousePath}» صادر گردید.`
       );
       if (autoPrintOnWeigh) {
         setPrintLabels([res.label]);
@@ -314,7 +369,7 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
     } else {
       showNotice(
         'success',
-        `ردیف ${selectedProduct.title} (${kg.toFixed(2)} کیلوگرم) در رسید انبار #${targetReceipt.receiptNumber} ثبت شد.`
+        `ردیف ${selectedProduct.title} (خالص ${netKg.toFixed(2)} کیلوگرم) در رسید انبار #${targetReceipt.receiptNumber} ثبت شد.`
       );
     }
 
@@ -655,7 +710,9 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
 
                 <div className="lg:col-span-3">
                   <label className="ledger-label flex items-center justify-between">
-                    <span>۳. وزن روی باسکول (کیلوگرم) *</span>
+                    <span>
+                      {weighMode === 'gross_tare' ? '۳. وزن ناخالص روی باسکول (kg) *' : '۳. وزن خالص (kg) *'}
+                    </span>
                     {scaleConnected && scaleLiveWeight !== null && (
                       <span className="text-[10px] font-mono text-[#15803D] font-bold">
                         زنده: {scaleLiveWeight.toFixed(2)} kg
@@ -669,7 +726,7 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
                     dir="ltr"
                     value={weightInput}
                     onChange={(e) => setWeightInput(e.target.value)}
-                    placeholder="مثلاً: 24.65"
+                    placeholder={weighMode === 'gross_tare' ? 'مثلاً: 26.20' : 'مثلاً: 25.00'}
                     className="w-full bg-[#ECF5F3]/50 border-2 border-[#0F5C52]/40 focus:border-[#0F5C52] rounded-xl px-3 py-2 text-base font-mono font-black text-center text-[#0F5C52] outline-hidden"
                     required
                   />
@@ -684,6 +741,184 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
                     <span>ثبت و صدور لیبل</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Gross / Tare Deduction Box (Core Wood/Cardboard + Nylon + Other) */}
+              <div className="p-3 rounded-xl bg-[#FBFBF9] border border-[#E5E5DF] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center p-0.5 bg-[#EFEFEA] rounded-lg gap-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setWeighMode('gross_tare')}
+                      className={`px-2.5 py-1 rounded-md font-bold transition ${
+                        weighMode === 'gross_tare'
+                          ? 'bg-white text-[#0F5C52] shadow-2xs'
+                          : 'text-[#5C5C57] hover:text-[#171717]'
+                      }`}
+                    >
+                      کسر ناخالص (چوب / کاغذ / نایلون)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWeighMode('direct_net')}
+                      className={`px-2.5 py-1 rounded-md font-bold transition ${
+                        weighMode === 'direct_net'
+                          ? 'bg-white text-[#0F5C52] shadow-2xs'
+                          : 'text-[#5C5C57] hover:text-[#171717]'
+                      }`}
+                    >
+                      وزن خالص مستقیم
+                    </button>
+                  </div>
+
+                  {previewBarcodeCode && (
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="text-[#5C5C57]">پیش‌نمایش بارکد/ارجاع:</span>
+                      <span
+                        dir="ltr"
+                        className="px-2 py-0.5 rounded-md bg-[#ECF5F3] border border-[#C6E2DC] text-[#0B463E] font-mono font-black"
+                      >
+                        {previewBarcodeCode}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {weighMode === 'gross_tare' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end text-xs">
+                    <div className="lg:col-span-3">
+                      <label className="text-[10.5px] font-semibold text-[#5C5C57] block mb-1">
+                        نوع مغزی داخل طاقه
+                      </label>
+                      <select
+                        value={coreType}
+                        onChange={(e) => {
+                          const t = e.target.value as FabricCoreType;
+                          setCoreType(t);
+                          if (t === 'none') {
+                            setCoreWeightInput('');
+                          }
+                        }}
+                        className="ledger-input py-1.5 text-xs bg-white"
+                      >
+                        {CORE_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label className="text-[10.5px] font-semibold text-[#5C5C57] block mb-1">
+                        وزن {CORE_TYPE_LABELS[coreType]} (kg)
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
+                          disabled={coreType === 'none'}
+                          value={coreType === 'none' ? '0' : coreWeightInput}
+                          onChange={(e) => setCoreWeightInput(e.target.value)}
+                          placeholder="مثلاً 0.8"
+                          className="ledger-input py-1.5 font-mono text-center bg-white disabled:opacity-50"
+                        />
+                        <div className="flex gap-0.5 shrink-0">
+                          {['0.5', '1'].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={coreType === 'none'}
+                              onClick={() => setCoreWeightInput(preset)}
+                              className="px-1.5 py-1.5 rounded bg-white hover:bg-[#ECF5F3] border border-[#D4D4CC] text-[10px] font-mono font-bold text-[#0F5C52] disabled:opacity-40"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label className="text-[10.5px] font-semibold text-[#5C5C57] block mb-1">
+                        وزن نایلون / بسته‌بندی (kg)
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
+                          value={nylonWeightInput}
+                          onChange={(e) => setNylonWeightInput(e.target.value)}
+                          placeholder="مثلاً 0.15"
+                          className="ledger-input py-1.5 font-mono text-center bg-white"
+                        />
+                        <div className="flex gap-0.5 shrink-0">
+                          {['0.1', '0.2'].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setNylonWeightInput(preset)}
+                              className="px-1.5 py-1.5 rounded bg-white hover:bg-[#ECF5F3] border border-[#D4D4CC] text-[10px] font-mono font-bold text-[#0F5C52]"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label className="text-[10.5px] font-semibold text-[#5C5C57] block mb-1">
+                        سایر کسورات (اختیاری - kg)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={otherTareInput}
+                        onChange={(e) => setOtherTareInput(e.target.value)}
+                        placeholder="0"
+                        className="ledger-input py-1.5 font-mono text-center bg-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {weighMode === 'gross_tare' && (liveInputKg > 0 || liveTotalTareKg > 0) && (
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-[11.5px] font-semibold ${
+                      liveInputKg > 0 && liveNetKg <= 0
+                        ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                        : 'bg-[#ECF5F3] border-[#C6E2DC] text-[#0B463E]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span>ناخالص: <strong className="font-mono" dir="ltr">{liveInputKg.toFixed(2)} kg</strong></span>
+                      <span>−</span>
+                      <span>
+                        کسر کل:{' '}
+                        <strong className="font-mono" dir="ltr">{liveTotalTareKg.toFixed(2)} kg</strong>
+                        {(liveCoreKg > 0 || liveNylonKg > 0 || liveOtherTareKg > 0) && (
+                          <span className="text-[10.5px] opacity-80 mr-1">
+                            ({[
+                              liveCoreKg > 0 ? `${CORE_TYPE_LABELS[coreType]} ${liveCoreKg.toFixed(2)}` : '',
+                              liveNylonKg > 0 ? `نایلون ${liveNylonKg.toFixed(2)}` : '',
+                              liveOtherTareKg > 0 ? `سایر ${liveOtherTareKg.toFixed(2)}` : '',
+                            ].filter(Boolean).join(' + ')})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="text-xs sm:text-sm font-black">
+                      وزن خالص ثبت‌شده:{' '}
+                      <span className="font-mono" dir="ltr">
+                        {liveInputKg > 0 ? liveNetKg.toFixed(2) : '0.00'} kg
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Color + Lot + Auto-Print Toggle */}
@@ -806,7 +1041,12 @@ export const WarehouseReceiptsView: React.FC<WarehouseReceiptsViewProps> = ({
                               {item.lotNumber ? ` · پارت ${item.lotNumber}` : ''}
                             </td>
                             <td className="py-2 px-2.5 text-left font-mono font-bold text-[#171717] tabular-nums">
-                              {Number(item.weightKg).toFixed(2)} kg
+                              <div className="text-[#0F5C52]">{Number(item.weightKg).toFixed(2)} kg</div>
+                              {item.grossWeightKg && item.tareWeightKg ? (
+                                <div className="text-[10px] font-sans font-normal text-[#8A8A82]">
+                                  ناخالص {Number(item.grossWeightKg).toFixed(2)} · کسر {Number(item.tareWeightKg).toFixed(2)}
+                                </div>
+                              ) : null}
                             </td>
                             <td className="py-2 px-2.5 text-center font-mono text-[#8A8A82]">
                               {item.weighedAt || '-'}
