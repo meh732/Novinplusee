@@ -80,6 +80,7 @@ import {
   getDescendantWarehouseIds,
   getWarehouseFullPath,
   wouldCreateWarehouseCycle,
+  getLabelReferenceCode,
 } from '../utils/warehouseUtils';
 import { getApiUrl } from '../utils/apiConfig';
 import {
@@ -1750,19 +1751,20 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           ? productCategories.find((c) => c.id === prdData.categoryId)
           : undefined;
 
-        // Calculate net movements from invoices and stocktaking for this product
+        // Calculate net movements from ALL matching invoice rows and stocktaking for this product
         let netMovement = 0;
         invoices.forEach((inv) => {
-          const item = inv.items.find((i) => i.productId === p.id);
-          if (!item) return;
-          if (inv.type === 'purchase' || inv.type === 'sales_return') netMovement += item.quantity;
-          else if (inv.type === 'sales' || inv.type === 'purchase_return') netMovement -= item.quantity;
+          inv.items.forEach((item) => {
+            if (item.productId !== p.id) return;
+            if (inv.type === 'purchase' || inv.type === 'sales_return') netMovement += item.quantity;
+            else if (inv.type === 'sales' || inv.type === 'purchase_return') netMovement -= item.quantity;
+          });
         });
         (prdData.stockAdjustments || p.stockAdjustments || []).forEach((adj) => {
           netMovement += adj.diffQty;
         });
 
-        let nextInitialStock = p.initialStock ?? Math.max(0, p.stockQuantity - netMovement);
+        let nextInitialStock = p.initialStock ?? 0;
         let nextStockQuantity = p.stockQuantity;
 
         if (prdData.initialStock !== undefined) {
@@ -1770,10 +1772,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           nextStockQuantity =
             prdData.stockQuantity !== undefined
               ? Math.max(0, Number(prdData.stockQuantity) || 0)
-              : Math.max(0, nextInitialStock + netMovement);
+              : Math.max(0, Number((nextInitialStock + netMovement).toFixed(3)));
         } else if (prdData.stockQuantity !== undefined) {
           nextStockQuantity = Math.max(0, Number(prdData.stockQuantity) || 0);
-          nextInitialStock = Math.max(0, nextStockQuantity - netMovement);
+          nextInitialStock = Math.max(0, Number((nextStockQuantity - netMovement).toFixed(3)));
         }
 
         return {
@@ -1791,37 +1793,29 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     if (!isInitialLoadedRef.current || isApplyingRemoteUpdateRef.current) return;
 
-    // 1. Heal product buyPrice if 0 but purchased in an invoice
+    // 1. Heal product buyPrice if 0 but purchased in an invoice (never invent bogus initialStock over explicit 0)
     let needsProductHeal = false;
     const healedProducts = products.map((p) => {
       let latestPurPrice = 0;
-      let netMove = 0;
       invoices.forEach((inv) => {
-        const it = inv.items.find((i) => i.productId === p.id);
-        if (!it) return;
-        if (inv.type === 'purchase' || inv.type === 'sales_return') {
-          netMove += it.quantity;
-          if (inv.type === 'purchase' && it.unitPrice > 0) {
+        if (inv.type !== 'purchase') return;
+        inv.items.forEach((it) => {
+          if (it.productId !== p.id) return;
+          if (it.unitPrice > 0) {
             latestPurPrice = it.unitPrice;
           }
-        } else if (inv.type === 'sales' || inv.type === 'purchase_return') {
-          netMove -= it.quantity;
-        }
-      });
-      (p.stockAdjustments || []).forEach((adj) => {
-        netMove += adj.diffQty;
+        });
       });
 
-      const impliedInit = Math.max(0, (Number(p.stockQuantity) || 0) - netMove);
       const shouldHealBuyPrice = (!p.buyPrice || p.buyPrice <= 0) && latestPurPrice > 0;
-      const shouldHealInitStock = (p.initialStock === undefined || p.initialStock === null || (p.initialStock === 0 && impliedInit > 0)) && impliedInit > 0;
+      const shouldNormalizeInitStock = p.initialStock === undefined || p.initialStock === null;
 
-      if (shouldHealBuyPrice || shouldHealInitStock) {
+      if (shouldHealBuyPrice || shouldNormalizeInitStock) {
         needsProductHeal = true;
         return {
           ...p,
           buyPrice: shouldHealBuyPrice ? latestPurPrice : p.buyPrice,
-          initialStock: shouldHealInitStock ? impliedInit : p.initialStock,
+          initialStock: shouldNormalizeInitStock ? 0 : p.initialStock,
         };
       }
       return p;
@@ -1863,18 +1857,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
 
     products.forEach((p) => {
-      let netMove = 0;
-      invoices.forEach((inv) => {
-        const it = inv.items.find((i) => i.productId === p.id);
-        if (!it) return;
-        if (inv.type === 'purchase' || inv.type === 'sales_return') netMove += it.quantity;
-        else if (inv.type === 'sales' || inv.type === 'purchase_return') netMove -= it.quantity;
-      });
-      (p.stockAdjustments || []).forEach((adj) => {
-        netMove += adj.diffQty;
-      });
-      const impliedInit = Math.max(0, (Number(p.stockQuantity) || 0) - netMove);
-      const initStock = (Number(p.initialStock) || 0) > 0 ? Number(p.initialStock) : impliedInit;
+      const initStock = Math.max(0, Number(p.initialStock) || 0);
       const unitCost = Number(p.buyPrice) || 0;
       const totalVal = Math.round(initStock * unitCost);
       if (totalVal > 0) {
@@ -5476,11 +5459,21 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         batchUsedNormalized.add(normalizeBarcode(finalQr));
       }
 
+      const lblId = `flbl-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
+      const prdCode = item.productCode || prd?.code;
       createdList.push({
         ...item,
-        id: `flbl-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+        id: lblId,
         qrCode: finalQr,
-        productCode: item.productCode || prd?.code,
+        referenceCode:
+          item.referenceCode?.trim().toUpperCase() ||
+          getLabelReferenceCode({
+            id: lblId,
+            qrCode: finalQr,
+            receiptNumber: item.receiptNumber,
+            productCode: prdCode,
+          }),
+        productCode: prdCode,
         productTitle: item.productTitle || prd?.title || 'پارچه',
         warehousePath: item.warehousePath || whPath,
         weightKg: Number(item.weightKg) || 0,

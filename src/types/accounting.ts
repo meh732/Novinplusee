@@ -316,6 +316,33 @@ export interface CompanySettings {
     exemptYarnFromReceipt: boolean; // معافیت کالاهای نخ از نیاز به رسید انبار
     autoPrintLabelOnScale: boolean; // چاپ/پیش‌نمایش آنی لیبل بلافاصله پس از توزین روی باسکول
   };
+  labelTemplate?: LabelTemplateSettings;
+}
+
+export type LabelBarcodeMode = 'qr' | 'code128' | 'both';
+export type LabelLayoutStyle = 'classic' | 'modern' | 'compact';
+export type LabelFontScale = 'sm' | 'md' | 'lg';
+
+export interface LabelTemplateSettings {
+  presetId: string; // e.g. '80x50' | '100x60' | '100x80' | '60x40' | 'custom'
+  widthMm: number;
+  heightMm: number;
+  barcodeMode: LabelBarcodeMode;
+  layoutStyle: LabelLayoutStyle;
+  fontScale: LabelFontScale;
+  showCompanyName: boolean;
+  showProductTitle: boolean;
+  showProductCode: boolean;
+  showPackageType: boolean;
+  showWeightKg: boolean;
+  showColor: boolean;
+  showLotNumber: boolean;
+  showWarehouse: boolean;
+  showReceiptNumber: boolean;
+  showEntryDate: boolean;
+  showSupplier: boolean;
+  showReferenceCode: boolean;
+  showNotes: boolean;
 }
 
 export interface FinancialYearClosingSummary {
@@ -475,6 +502,7 @@ export type FabricLabelStatus = 'in_stock' | 'reserved' | 'dispatched' | 'adjust
 export interface FabricLabel {
   id: string;
   qrCode: string; // کد یکتای QR قابل اسکن با گوشی و بارکدخوان
+  referenceCode?: string; // کد ارجاع کوتاه قابل جستجو و رهگیری زیر بارکد
   productId: string;
   productCode?: string;
   productTitle: string;

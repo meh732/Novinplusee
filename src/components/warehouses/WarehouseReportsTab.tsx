@@ -5,19 +5,24 @@ import {
   calculateWarehouseItemCardex,
   calculateContactCardex,
   calculateBankCardex,
+  traceLabelLifecycle,
   type WarehouseCardexMovementKind,
 } from '../../utils/financialCalculations';
-import { getWarehouseFullPath } from '../../utils/warehouseUtils';
+import { getLabelReferenceCode, getWarehouseFullPath } from '../../utils/warehouseUtils';
 import { getProductDisplayUnit } from '../../utils/productUnits';
 import { formatCurrency, numberToWordsPersian } from '../../utils/dateUtils';
 import {
   exportStructuredExcel,
   exportStructuredPdf,
+  printStructuredReport,
   type ExcelSheetDefinition,
   type ExportColumn,
+  type PdfReportDefinition,
 } from '../../utils/reportExportUtils';
 import { PinchZoomReportWrapper } from '../common/PinchZoomReportWrapper';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
+import { FabricLabelPrintModal } from './FabricLabelPrintModal';
+import type { FabricLabel } from '../../types/accounting';
 import {
   ArrowLeftRight,
   Package,
@@ -33,11 +38,14 @@ import {
   ChevronDown,
   LayoutList,
   Table2,
+  Printer,
+  QrCode,
 } from 'lucide-react';
 
 export type StatementSection =
   | 'movements'
   | 'product_cardex'
+  | 'trace'
   | 'contact_statement'
   | 'bank_statement';
 
@@ -104,6 +112,9 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
   const [showFilters, setShowFilters] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [mobileViewMode, setMobileViewMode] = useState<'cards' | 'table'>('cards');
+  const [traceQuery, setTraceQuery] = useState('');
+  const [labelToPrint, setLabelToPrint] = useState<FabricLabel | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   // Common date & search filters
   const [fromDate, setFromDate] = useState('');
@@ -205,6 +216,31 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     fromDate,
     toDate,
     searchQuery,
+  ]);
+
+  // 2b. Full Barcode / Reference Code Lifecycle Trace
+  const traceResults = useMemo(() => {
+    if (section !== 'trace' || !traceQuery.trim()) return [];
+    return traceLabelLifecycle(
+      traceQuery,
+      fabricLabels,
+      products,
+      warehouses,
+      warehouseReceipts,
+      warehouseTransfers,
+      dispatchOrders,
+      invoices
+    );
+  }, [
+    section,
+    traceQuery,
+    fabricLabels,
+    products,
+    warehouses,
+    warehouseReceipts,
+    warehouseTransfers,
+    dispatchOrders,
+    invoices,
   ]);
 
   // 3. Contact Statement
@@ -336,6 +372,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       { header: 'رنگ', key: 'colorName', align: 'center', width: 12 },
       { header: 'بسته‌بندی', key: 'packageLabel', align: 'center', width: 11 },
       { header: 'کد QR / مرجع', key: 'qrOrRef', align: 'center', width: 18 },
+      { header: 'کد ارجاع', key: 'referenceCode', align: 'center', width: 15 },
       { header: 'شرح حرکت انبار', key: 'documentType', align: 'right', width: 24 },
       { header: 'طرف‌حساب', key: 'contactName', align: 'right', width: 18 },
       { header: 'وارده', key: 'inQty', align: 'left', format: 'decimal', width: 12 },
@@ -352,6 +389,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       colorName: r.colorName,
       packageLabel: r.packageLabel,
       qrOrRef: r.qrOrRef,
+      referenceCode: r.referenceCode || '-',
       documentType: r.documentType,
       contactName: r.contactName,
       inQty: r.inQty,
@@ -368,6 +406,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       colorName: '',
       packageLabel: '',
       qrOrRef: '',
+      referenceCode: '',
       documentType: `${warehouseMovements.inCount} ورود / ${warehouseMovements.outCount} خروج`,
       contactName: '',
       inQty: warehouseMovements.totalInQty,
@@ -412,6 +451,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       { header: 'ردیف', key: 'idx', align: 'center', format: 'number', width: 7 },
       { header: 'تاریخ', key: 'date', align: 'center', width: 13 },
       { header: 'نوع حرکت انبار', key: 'movementLabel', align: 'right', width: 22 },
+      { header: 'کد ارجاع', key: 'referenceCode', align: 'center', width: 15 },
       { header: 'شماره رسید / حواله / QR', key: 'documentRef', align: 'center', width: 22 },
       { header: 'انبار / زیرانبار', key: 'warehousePath', align: 'right', width: 20 },
       { header: 'بسته‌بندی', key: 'packageSummary', align: 'center', width: 16 },
@@ -424,6 +464,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       idx: i + 1,
       date: r.date,
       movementLabel: r.movementLabel,
+      referenceCode: r.referenceCode || '-',
       documentRef: r.documentRef,
       warehousePath: r.warehousePath,
       packageSummary: r.packageSummary,
@@ -436,6 +477,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
       idx: '',
       date: '',
       movementLabel: 'جمع کل ورود و خروج کاردکس انبار',
+      referenceCode: '',
       documentRef: '',
       warehousePath: whLabel,
       packageSummary:
@@ -660,13 +702,14 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
     }
   };
 
-  const handleExportCurrentPdf = () => {
+  const buildCurrentPdfDefinition = (): PdfReportDefinition | null => {
     if (section === 'movements') {
       const { columns, rows, totalsRow, sheet } = buildMovementsExport();
-      exportStructuredPdf({
+      return {
         companyName: settings.companyName,
         reportTitle: sheet.reportTitle,
         subtitle: sheet.subtitle,
+        fileName: 'گزارش-ورود-و-خروج-انبارها.pdf',
         landscape: true,
         metaPairs: sheet.metaPairs,
         summaryCards: [
@@ -679,14 +722,15 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         rows,
         totalsRow,
         signatures: ['مسئول انبار (مهر و امضا)', 'مدیریت مالی و حسابداری'],
-      });
+      };
     } else if (section === 'product_cardex') {
       const data = buildProductCardexExport();
       if (data && activeProduct && productCardex) {
-        exportStructuredPdf({
+        return {
           companyName: settings.companyName,
           reportTitle: data.sheet.reportTitle,
           subtitle: data.sheet.subtitle,
+          fileName: `کاردکس-کالا-${activeProduct.code}.pdf`,
           landscape: true,
           metaPairs: data.sheet.metaPairs,
           summaryCards: [
@@ -700,15 +744,16 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
           totalsRow: data.totalsRow,
           footerNote: data.sheet.footerNote,
           signatures: ['انباردار مسئول (امضا و تاریخ)', 'سرپرست انبار (مهر و امضا)'],
-        });
+        };
       }
     } else if (section === 'contact_statement') {
       const data = buildContactStatementExport();
       if (data && activeContact && contactCardex) {
-        exportStructuredPdf({
+        return {
           companyName: settings.companyName,
           reportTitle: data.sheet.reportTitle,
           subtitle: data.sheet.subtitle,
+          fileName: `صورتحساب-${activeContact.name}.pdf`,
           landscape: true,
           metaPairs: data.sheet.metaPairs,
           summaryCards: [
@@ -726,14 +771,15 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
           totalsRow: data.totalsRow,
           footerNote: data.sheet.footerNote,
           signatures: [`امور مالی ${settings.companyName}`, `تاییدیه طرف‌حساب ${activeContact.name}`],
-        });
+        };
       }
     } else if (section === 'bank_statement') {
       const data = buildBankStatementExport();
-      exportStructuredPdf({
+      return {
         companyName: settings.companyName,
         reportTitle: data.sheet.reportTitle,
         subtitle: data.sheet.subtitle,
+        fileName: activeBank ? `صورتحساب-بانک-${activeBank.code}.pdf` : 'خلاصه-بانکها-و-صندوقها.pdf',
         landscape: true,
         metaPairs: data.sheet.metaPairs,
         summaryCards: activeBank && bankCardex
@@ -749,8 +795,58 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
         totalsRow: data.totalsRow,
         footerNote: data.sheet.footerNote,
         signatures: ['خزانه‌دار / حسابدار', 'مدیریت مالی'],
-      });
+      };
+    } else if (section === 'trace' && traceResults.length > 0) {
+      const t = traceResults[0];
+      return {
+        companyName: settings.companyName,
+        reportTitle: `گزارش رهگیری بارکد / کد ارجاع — ${t.referenceCode}`,
+        subtitle: `کد QR: ${t.label.qrCode} | کالا: ${t.label.productTitle} | وزن: ${Number(t.label.weightKg).toFixed(2)} کیلوگرم`,
+        fileName: `رهگیری-${t.referenceCode}.pdf`,
+        landscape: true,
+        metaPairs: [
+          { label: 'کد ارجاع', value: t.referenceCode },
+          { label: 'کد QR', value: t.label.qrCode },
+          { label: 'انبار فعلی', value: t.currentWarehousePath },
+          { label: 'وضعیت فعلی', value: t.label.status === 'dispatched' ? 'خارج‌شده' : t.label.status === 'reserved' ? 'رزرو حواله' : 'موجود در انبار' },
+        ],
+        columns: [
+          { header: 'ردیف', key: 'idx', align: 'center', format: 'number', width: 7 },
+          { header: 'تاریخ', key: 'date', align: 'center', width: 13 },
+          { header: 'رویداد / مرحله', key: 'title', align: 'right', width: 28 },
+          { header: 'شماره مدرک', key: 'reference', align: 'center', width: 18 },
+          { header: 'انبار / مسیر', key: 'warehousePath', align: 'right', width: 24 },
+          { header: 'طرف‌حساب / توضیحات', key: 'details', align: 'right', width: 28 },
+        ],
+        rows: t.events.map((ev, i) => ({
+          idx: i + 1,
+          date: ev.date,
+          title: ev.title,
+          reference: ev.reference,
+          warehousePath: ev.warehousePath || '-',
+          details: [ev.counterparty, ev.details].filter(Boolean).join(' — ') || '-',
+        })),
+        signatures: ['انباردار مسئول', 'مدیریت کنترل موجودی'],
+      };
     }
+    return null;
+  };
+
+  const handleExportCurrentPdf = async () => {
+    const def = buildCurrentPdfDefinition();
+    if (!def) return;
+    setIsExportingPdf(true);
+    try {
+      await exportStructuredPdf(def);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handlePrintCurrentReport = () => {
+    const def = buildCurrentPdfDefinition();
+    if (!def) return;
+    printStructuredReport(def);
   };
 
   // Export ALL key statements in one comprehensive multi-sheet Excel workbook
@@ -933,6 +1029,19 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                 <span className="sm:hidden">ورود و خروج</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setSection('trace')}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap ${
+                  section === 'trace'
+                    ? 'bg-white text-[#0F5C52] shadow-2xs ring-1 ring-black/5'
+                    : 'text-[#5C5C57] hover:text-[#171717]'
+                }`}
+              >
+                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                <span>رهگیری بارکد</span>
+              </button>
+
               {!warehouseOnly && (
                 <>
                   <button
@@ -972,6 +1081,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
             <button
               type="button"
               onClick={handleExportCurrentExcel}
+              title="خروجی اکسل فقط از همین گزارش فعال (یک شیت)"
               className="px-2.5 py-1.5 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -980,15 +1090,26 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
             <button
               type="button"
               onClick={handleExportCurrentPdf}
+              disabled={isExportingPdf}
+              title="دانلود مستقیم فایل نهایی PDF"
+              className="px-2.5 py-1.5 bg-white hover:bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC] rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap disabled:opacity-60"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isExportingPdf ? 'در حال ساخت...' : 'PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintCurrentReport}
+              title="چاپ مستقیم گزارش روی پرینتر"
               className="px-2.5 py-1.5 bg-white hover:bg-[#F7F7F5] text-[#171717] border border-[#D4D4CC] rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap"
             >
-              <FileText className="w-3.5 h-3.5 text-[#0F5C52]" />
-              <span>PDF</span>
+              <Printer className="w-3.5 h-3.5 text-[#5C5C57]" />
+              <span>چاپ</span>
             </button>
             <button
               type="button"
               onClick={handleExportMasterWorkbook}
-              title="خروجی اکسل جامع همه گزارش‌ها"
+              title="فایل اکسل چندشیتی شامل همه گزارش‌های انبار، خلاصه کالاها و کاردکس"
               className="px-2.5 py-1.5 bg-[#ECF5F3] hover:bg-[#DDF0EC] text-[#0F5C52] border border-[#C6E2DC] rounded-lg text-xs font-semibold flex items-center gap-1 transition whitespace-nowrap"
             >
               <Layers className="w-3.5 h-3.5" />
@@ -1050,6 +1171,19 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                   ))
                 )}
               </select>
+            )}
+
+            {section === 'trace' && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#8A8A82] absolute right-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={traceQuery}
+                  onChange={(e) => setTraceQuery(e.target.value)}
+                  placeholder="بارکد QR، کد ارجاع (REF-...) یا شماره لات را اسکن یا وارد کنید..."
+                  className="w-full bg-[#FBFBF9] border border-[#D4D4CC] focus:border-[#0F5C52] rounded-lg pr-8 pl-2.5 py-2 text-xs font-bold text-[#171717] outline-none"
+                />
+              </div>
             )}
 
             {section === 'bank_statement' && (
@@ -1140,12 +1274,23 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                     type="button"
                     onClick={() => {
                       setShowExportMenu(false);
-                      handleExportCurrentPdf();
+                      void handleExportCurrentPdf();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-[#ECF5F3] text-right text-xs font-semibold text-[#171717] flex items-center gap-2"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#0F5C52]" />
+                    <span>دانلود فایل PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handlePrintCurrentReport();
                     }}
                     className="w-full px-2.5 py-2 rounded-lg hover:bg-[#F7F7F5] text-right text-xs font-semibold text-[#171717] flex items-center gap-2"
                   >
-                    <FileText className="w-3.5 h-3.5 text-[#0F5C52]" />
-                    <span>خروجی PDF رسمی</span>
+                    <Printer className="w-3.5 h-3.5 text-[#5C5C57]" />
+                    <span>چاپ گزارش</span>
                   </button>
                   <button
                     type="button"
@@ -1379,6 +1524,11 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                           {row.counterparty}
                         </div>
                         <div className="text-[11px] text-[#5C5C57] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {row.referenceCode && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#ECF5F3] text-[#0F5C52] border border-[#C6E2DC] font-mono text-[10px] font-bold" dir="ltr">
+                              {row.referenceCode}
+                            </span>
+                          )}
                           <span className="font-mono font-semibold text-[#0F5C52]" dir="ltr">
                             {row.documentRef}
                           </span>
@@ -1432,6 +1582,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                     <th className="py-2 px-2.5 font-mono w-24">تاریخ</th>
                     <th className="py-2 px-2.5 w-44">نوع حرکت انبار</th>
                     <th className="py-2 px-2.5 font-mono">شماره رسید / حواله / QR</th>
+                    <th className="py-2 px-2 text-center font-mono">کد ارجاع</th>
                     <th className="py-2 px-2.5">انبار / زیرانبار</th>
                     <th className="py-2 px-2 text-center">بسته‌بندی</th>
                     <th className="py-2 px-2.5">طرف‌حساب / مسیر انتقال</th>
@@ -1443,7 +1594,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                 <tbody className="divide-y divide-[#EFEFEA]">
                   {productCardex.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-10 text-center text-[#8A8A82]">
+                      <td colSpan={11} className="py-10 text-center text-[#8A8A82]">
                         هیچ تاریخچه ورود یا خروجی برای این کالا در انبار انتخابی ثبت نشده است.
                       </td>
                     </tr>
@@ -1463,6 +1614,23 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                         </td>
                         <td className="py-2 px-2.5 font-mono text-[11px] font-semibold text-[#0F5C52] whitespace-nowrap">
                           {row.documentRef}
+                        </td>
+                        <td className="py-2 px-2 text-center font-mono text-[11px] font-bold text-[#0B463E] whitespace-nowrap" dir="ltr">
+                          {row.referenceCode ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTraceQuery(row.referenceCode || '');
+                                setSection('trace');
+                              }}
+                              title="رهگیری کامل این کد ارجاع"
+                              className="px-1.5 py-0.5 rounded bg-[#ECF5F3] border border-[#C6E2DC] hover:bg-[#DDF0EC] transition"
+                            >
+                              {row.referenceCode}
+                            </button>
+                          ) : (
+                            '-'
+                          )}
                         </td>
                         <td
                           className="py-2 px-2.5 text-[#3F3F3B] max-w-[170px] truncate"
@@ -1498,7 +1666,7 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                 {productCardex.rows.length > 0 && (
                   <tfoot className="bg-[#F2F2EE] border-t-2 border-[#D4D4CC] font-bold text-[#171717]">
                     <tr>
-                      <td colSpan={7} className="py-2.5 px-3">
+                      <td colSpan={8} className="py-2.5 px-3">
                         جمع کل گردش فیزیکی کاردکس انبار (شامل موجودی اول دوره):
                       </td>
                       <td className="py-2.5 px-2.5 text-left font-mono tabular-nums text-[#15803D]">
@@ -1668,7 +1836,20 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
                           {r.packageLabel}
                         </td>
                         <td className="py-2 px-2.5 font-mono text-[11px] text-[#0F5C52] whitespace-nowrap">
-                          {r.qrOrRef}
+                          <div>{r.qrOrRef}</div>
+                          {r.referenceCode && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTraceQuery(r.referenceCode || '');
+                                setSection('trace');
+                              }}
+                              className="text-[10px] font-bold text-[#0B463E] bg-[#ECF5F3] border border-[#C6E2DC] rounded px-1 py-0.2 mt-0.5 inline-block hover:bg-[#DDF0EC]"
+                              dir="ltr"
+                            >
+                              {r.referenceCode}
+                            </button>
+                          )}
                         </td>
                         <td className="py-2 px-2.5">
                           <div className="font-medium text-[#171717]">{r.documentType}</div>
@@ -2149,6 +2330,121 @@ export const WarehouseReportsTab: React.FC<WarehouseReportsTabProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* ==================== 5. BARCODE / REFERENCE CODE TRACEABILITY ==================== */}
+      {section === 'trace' && (
+        <div className="space-y-3">
+          {!traceQuery.trim() ? (
+            <div className="bg-white rounded-xl border border-[#E5E5DF] p-6 sm:p-8 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#ECF5F3] border border-[#C6E2DC] text-[#0F5C52] flex items-center justify-center mx-auto">
+                <QrCode className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#171717]">رهگیری کامل طاقه / بارکد با کد ارجاع</h3>
+                <p className="text-xs text-[#5C5C57] mt-1 max-w-md mx-auto">
+                  کد QR، کد ارجاع زیر بارکد (مثلاً <span className="font-mono font-bold text-[#0F5C52]" dir="ltr">REF-...</span>) یا شماره لات را وارد یا اسکن کنید تا کل سرگذشت کالا از ورود تا انتقال، انبارگردانی و فروش را ببینید.
+                </p>
+              </div>
+              {fabricLabels.length > 0 && (
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-1.5">
+                  <span className="text-[11px] text-[#8A8A82]">نمونه لیبل‌های اخیر:</span>
+                  {fabricLabels.slice(0, 6).map((lbl) => {
+                    const ref = getLabelReferenceCode(lbl);
+                    return (
+                      <button
+                        key={lbl.id}
+                        type="button"
+                        onClick={() => setTraceQuery(ref)}
+                        className="px-2 py-1 rounded-lg bg-[#FBFBF9] hover:bg-[#ECF5F3] border border-[#E5E5DF] hover:border-[#C6E2DC] text-[11px] font-mono font-bold text-[#0F5C52] transition"
+                        dir="ltr"
+                      >
+                        {ref}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : traceResults.length === 0 ? (
+            <div className="bg-white rounded-xl border border-[#E5E5DF] p-8 text-center text-xs text-[#8A8A82]">
+              هیچ لیبل یا طاقه‌ای با کد «<span className="font-mono font-bold text-[#171717]">{traceQuery}</span>» یافت نشد.
+            </div>
+          ) : (
+            traceResults.map((res) => (
+              <div key={res.label.id} className="bg-white rounded-xl border border-[#E5E5DF] overflow-hidden">
+                {/* Summary Banner */}
+                <div className="bg-[#0F5C52] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-black text-sm">{res.label.productTitle}</span>
+                      <span className="px-2 py-0.5 rounded bg-white/15 text-[11px] font-mono font-bold" dir="ltr">
+                        REF: {res.referenceCode}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-white/15 text-[10.5px] font-mono" dir="ltr">
+                        {res.label.qrCode}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-white/85 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                      <span>وزن: <strong className="font-mono">{Number(res.label.weightKg).toFixed(2)} kg</strong></span>
+                      <span>رنگ: <strong>{res.label.colorName}</strong></span>
+                      <span>انبار فعلی: <strong>{res.currentWarehousePath}</strong></span>
+                      <span>
+                        وضعیت:{' '}
+                        <strong>
+                          {res.label.status === 'dispatched'
+                            ? 'خارج‌شده / فروخته‌شده'
+                            : res.label.status === 'reserved'
+                            ? 'رزرو حواله خروج'
+                            : res.label.status === 'adjusted_out'
+                            ? 'کسری انبارگردانی'
+                            : 'موجود در انبار'}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLabelToPrint(res.label)}
+                    className="px-3 py-1.5 bg-white text-[#0F5C52] hover:bg-[#ECF5F3] rounded-lg text-xs font-bold flex items-center gap-1.5 transition"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>چاپ مجدد لیبل</span>
+                  </button>
+                </div>
+
+                {/* Chronological Lifecycle Timeline */}
+                <div className="p-4 space-y-2.5">
+                  <div className="text-xs font-bold text-[#171717]">خط زمانی کامل اتفاقات این لیبل ({res.events.length} رویداد)</div>
+                  <div className="relative pr-5 space-y-3 border-r-2 border-[#C6E2DC]">
+                    {res.events.map((ev) => (
+                      <div key={ev.id} className="relative bg-[#FBFBF9] border border-[#E5E5DF] rounded-xl p-3">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#0F5C52] ring-4 ring-[#ECF5F3] absolute -right-[26px] top-4" />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#171717]">{ev.title}</span>
+                          <span className="text-[11px] font-mono text-[#5C5C57]">{ev.date}</span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-[#5C5C57] flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span className="font-mono font-bold text-[#0F5C52]">{ev.reference}</span>
+                          {ev.warehousePath && <span>• {ev.warehousePath}</span>}
+                          {ev.counterparty && <span>• {ev.counterparty}</span>}
+                        </div>
+                        {ev.details && <div className="mt-1 text-[11px] text-[#8A8A82]">{ev.details}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {labelToPrint && (
+        <FabricLabelPrintModal
+          labels={[labelToPrint]}
+          onClose={() => setLabelToPrint(null)}
+        />
       )}
     </div>
   );

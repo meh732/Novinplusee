@@ -14,7 +14,7 @@ import {
   WarehouseReceipt,
   WarehouseTransfer,
 } from '../types/accounting';
-import { getWarehouseFullPath } from './warehouseUtils';
+import { getLabelReferenceCode, getWarehouseFullPath } from './warehouseUtils';
 
 export interface ContactCardexRow {
   id: string;
@@ -778,9 +778,12 @@ export function calculateProductCardex(
       ? latestPurchasePrice
       : 0;
 
+  const hasExplicitInit =
+    product.initialStock !== undefined && product.initialStock !== null && !Number.isNaN(Number(product.initialStock));
   const impliedInitialStock = Math.max(0, (Number(product.stockQuantity) || 0) - invoiceAndAdjDelta);
-  const explicitInitStock = Number(product.initialStock) || 0;
-  const effectiveInitialStock = explicitInitStock > 0 ? explicitInitStock : impliedInitialStock;
+  const effectiveInitialStock = hasExplicitInit
+    ? Math.max(0, Number(product.initialStock) || 0)
+    : impliedInitialStock;
 
   // 1. Initial stock (موجودی اول دوره انبار)
   if (effectiveInitialStock > 0) {
@@ -914,10 +917,32 @@ export function calculateProductCardex(
     });
   });
 
+  const getRowPriority = (row: ProductCardexRow): number => {
+    if (row.id.startsWith('init-')) return 0;
+    if (row.id.startsWith('inv-pur-')) return 1;
+    if (row.id.startsWith('inv-ret-sale-')) return 2;
+    if (row.id.startsWith('adj-') && row.inQuantity > 0) return 3;
+    if (row.id.startsWith('inv-sale-')) return 4;
+    if (row.id.startsWith('inv-ret-pur-')) return 5;
+    if (row.id.startsWith('adj-') && row.outQuantity > 0) return 6;
+    return row.inQuantity > 0 ? 3 : 6;
+  };
+
+  const parseDocNum = (val: string | number): number => {
+    const num = Number(String(val).replace(/[^\d.-]/g, ''));
+    return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+  };
+
   rows.sort((a, b) => {
     if (a.id.startsWith('init-')) return -1;
     if (b.id.startsWith('init-')) return 1;
-    return a.date.localeCompare(b.date);
+    const dCmp = a.date.localeCompare(b.date);
+    if (dCmp !== 0) return dCmp;
+    const pCmp = getRowPriority(a) - getRowPriority(b);
+    if (pCmp !== 0) return pCmp;
+    const nCmp = parseDocNum(a.documentNumber) - parseDocNum(b.documentNumber);
+    if (nCmp !== 0) return nCmp;
+    return a.id.localeCompare(b.id);
   });
 
   let runningQty = 0;
@@ -937,7 +962,7 @@ export function calculateProductCardex(
     }
     totalInQty += r.inQuantity;
     totalOutQty += r.outQuantity;
-    runningQty += r.inQuantity - r.outQuantity;
+    runningQty = Number((runningQty + r.inQuantity - r.outQuantity).toFixed(3));
     const unitCostForValuation = runningUnitCost > 0 ? runningUnitCost : baseBuyPrice;
     const remainingValue = Math.round(runningQty * unitCostForValuation);
     return {
@@ -952,9 +977,9 @@ export function calculateProductCardex(
   return {
     rows,
     initialStock: effectiveInitialStock,
-    periodInQty: Math.max(0, totalInQty - effectiveInitialStock),
-    totalInQty,
-    totalOutQty,
+    periodInQty: Number(Math.max(0, totalInQty - effectiveInitialStock).toFixed(3)),
+    totalInQty: Number(totalInQty.toFixed(3)),
+    totalOutQty: Number(totalOutQty.toFixed(3)),
     currentStock: runningQty,
     currentStockValue: Math.round(runningQty * finalUnitCost),
     effectiveBuyPrice: finalUnitCost,
@@ -980,6 +1005,7 @@ export interface WarehouseItemCardexRow {
   kind: WarehouseCardexMovementKind;
   movementLabel: string;
   documentRef: string;
+  referenceCode?: string;
   warehouseId: string;
   warehousePath: string;
   packageSummary: string;
@@ -1057,6 +1083,11 @@ export function calculateWarehouseItemCardex(
   const defaultWhPath = getWarehouseFullPath(defaultWhId, warehouses) || 'انبار مرکزی';
   const allowedWhIds = resolveAllowedWarehouseIds(warehouses, filters.warehouseId);
   const dispatchMap = new Map(dispatchOrders.map((d) => [d.id, d]));
+  const labelMap = new Map(fabricLabels.map((l) => [l.id, l]));
+  const qrToRefMap = new Map<string, string>();
+  fabricLabels.forEach((l) => {
+    qrToRefMap.set(l.qrCode, getLabelReferenceCode(l));
+  });
 
   const rawRows: WarehouseItemCardexRow[] = [];
   const receiptLabelIds = new Set<string>();
@@ -1078,6 +1109,13 @@ export function calculateWarehouseItemCardex(
       const isOpening = rcp.entryType === 'opening';
       if (isOpening) openingTrackedQty += qty;
 
+      const matchedLbl = item.labelId ? labelMap.get(item.labelId) : undefined;
+      const refCode = matchedLbl
+        ? getLabelReferenceCode(matchedLbl)
+        : item.qrCode
+        ? qrToRefMap.get(item.qrCode)
+        : `RCP-${rcp.receiptNumber}`;
+
       const pkgFa = formatPkgTypeFa(item.packageType);
       const pkgSummary = `${item.packageCount || 1} ${pkgFa}${item.colorName ? ` (${item.colorName})` : ''}`;
 
@@ -1092,6 +1130,7 @@ export function calculateWarehouseItemCardex(
             ? 'رسید انبار (اول دوره)'
             : 'رسید انبار (ورود کالا)',
         documentRef: `رسید #${rcp.receiptNumber}${item.qrCode ? ` · ${item.qrCode}` : ''}`,
+        referenceCode: refCode,
         warehouseId: rcp.warehouseId || defaultWhId,
         warehousePath: whPath,
         packageSummary: pkgSummary,
@@ -1113,6 +1152,7 @@ export function calculateWarehouseItemCardex(
     const qty = Number(lbl.weightKg) || 0;
     const pkgFa = formatPkgTypeFa(lbl.packageType);
     const pkgSummary = `1 ${pkgFa}${lbl.colorName ? ` (${lbl.colorName})` : ''}`;
+    const refCode = getLabelReferenceCode(lbl);
 
     // Entry leg (only if not already emitted from WarehouseReceipt)
     if (!receiptLabelIds.has(lbl.id) && qty > 0) {
@@ -1139,6 +1179,7 @@ export function calculateWarehouseItemCardex(
         documentRef: lbl.receiptNumber
           ? `رسید #${lbl.receiptNumber} · ${lbl.qrCode}`
           : lbl.qrCode,
+        referenceCode: refCode,
         warehouseId: originWhId,
         warehousePath: originWhPath,
         packageSummary: pkgSummary,
@@ -1166,6 +1207,7 @@ export function calculateWarehouseItemCardex(
           ? `حواله خروج / بیجک #${disp.dispatchNumber}`
           : 'خروج طاقه از انبار',
         documentRef: lbl.qrCode,
+        referenceCode: refCode,
         warehouseId: exitWhId,
         warehousePath: exitWhPath,
         packageSummary: pkgSummary,
@@ -1195,6 +1237,13 @@ export function calculateWarehouseItemCardex(
             ? item.qrCodes[0]
             : `${item.qrCodes[0]} (+${item.qrCodes.length - 1})`
           : '';
+      const refList = (item.qrCodes || []).map((qr) => qrToRefMap.get(qr)).filter(Boolean) as string[];
+      const refCode =
+        refList.length === 1
+          ? refList[0]
+          : refList.length > 1
+          ? `${refList[0]} (+${refList.length - 1})`
+          : `TR-${tr.transferNumber}`;
       const docRef = `حواله انتقال #${tr.transferNumber}${qrText ? ` · ${qrText}` : ''}`;
 
       // Transfer OUT from source warehouse
@@ -1204,11 +1253,12 @@ export function calculateWarehouseItemCardex(
         kind: 'transfer_out',
         movementLabel: 'انتقال خروجی به انبار دیگر',
         documentRef: docRef,
+        referenceCode: refCode,
         warehouseId: tr.fromWarehouseId,
         warehousePath: fromPath,
         packageSummary: pkgSummary,
         counterparty: `مقصد: ${toPath}`,
-        notes: tr.notes,
+        notes: [refList.length > 1 ? `کدهای ارجاع: ${refList.join('، ')}` : '', tr.notes].filter(Boolean).join(' — ') || undefined,
         inQty: 0,
         outQty: qty,
         runningBalance: 0,
@@ -1222,11 +1272,12 @@ export function calculateWarehouseItemCardex(
         kind: 'transfer_in',
         movementLabel: 'انتقال ورودی از انبار دیگر',
         documentRef: docRef,
+        referenceCode: refCode,
         warehouseId: tr.toWarehouseId,
         warehousePath: toPath,
         packageSummary: pkgSummary,
         counterparty: `مبدا: ${fromPath}`,
-        notes: tr.notes,
+        notes: [refList.length > 1 ? `کدهای ارجاع: ${refList.join('، ')}` : '', tr.notes].filter(Boolean).join(' — ') || undefined,
         inQty: qty,
         outQty: 0,
         runningBalance: 0,
@@ -1285,6 +1336,7 @@ export function calculateWarehouseItemCardex(
         kind,
         movementLabel,
         documentRef: `${isIn ? 'ورود' : 'خروج'} #${inv.invoiceNumber}`,
+        referenceCode: `DOC-${inv.invoiceNumber}`,
         warehouseId: whId,
         warehousePath: whPath,
         packageSummary: pkgSummary,
@@ -1308,6 +1360,7 @@ export function calculateWarehouseItemCardex(
       (adj.warehouseId ? getWarehouseFullPath(adj.warehouseId, warehouses) : '') ||
       product.warehouseLocation ||
       defaultWhPath;
+    const adjRefs = (adj.qrCodes || []).map((qr) => qrToRefMap.get(qr)).filter(Boolean) as string[];
     const qrSuffix =
       adj.qrCodes && adj.qrCodes.length > 0
         ? ` · ${adj.qrCodes.slice(0, 3).join('، ')}${adj.qrCodes.length > 3 ? ` (+${adj.qrCodes.length - 3})` : ''}`
@@ -1318,6 +1371,7 @@ export function calculateWarehouseItemCardex(
       kind: isIn ? 'adjustment_in' : 'adjustment_out',
       movementLabel: isIn ? 'تعدیل انبارگردانی (مازاد)' : 'تعدیل انبارگردانی (کسری)',
       documentRef: `${adj.voucherNumber ? `انبارگردانی #${adj.voucherNumber}` : `ADJ-${idx + 1}`}${qrSuffix}`,
+      referenceCode: adjRefs.length === 1 ? adjRefs[0] : adjRefs.length > 1 ? `${adjRefs[0]} (+${adjRefs.length - 1})` : `ADJ-${idx + 1}`,
       warehouseId: adjWhId,
       warehousePath: adjWhPath,
       packageSummary:
@@ -1325,7 +1379,7 @@ export function calculateWarehouseItemCardex(
           ? `${adj.qrCodes.length} لیبل (${product.unit})`
           : product.unit,
       counterparty: adj.reason || 'شمارش فیزیکی انبار',
-      notes: adj.reason,
+      notes: [adjRefs.length > 1 ? `کدهای ارجاع: ${adjRefs.join('، ')}` : '', adj.reason].filter(Boolean).join(' — ') || undefined,
       inQty: isIn ? Math.abs(diff) : 0,
       outQty: !isIn ? Math.abs(diff) : 0,
       runningBalance: 0,
@@ -1342,6 +1396,7 @@ export function calculateWarehouseItemCardex(
       kind: 'opening',
       movementLabel: 'موجودی اول دوره انبار',
       documentRef: 'افتتاحیه',
+      referenceCode: `OPEN-${product.code}`,
       warehouseId: defaultWhId,
       warehousePath: product.warehouseLocation || defaultWhPath,
       packageSummary: product.secondaryUnit ? `${product.unit} / ${product.secondaryUnit}` : product.unit,
@@ -1373,6 +1428,11 @@ export function calculateWarehouseItemCardex(
     adjustment_out: 10,
   };
 
+  const extractRefNum = (ref: string): number => {
+    const m = ref.match(/\d+/);
+    return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER;
+  };
+
   whFiltered.sort((a, b) => {
     const aOpen = a.date === 'ابتدای دوره' ? 0 : 1;
     const bOpen = b.date === 'ابتدای دوره' ? 0 : 1;
@@ -1381,6 +1441,8 @@ export function calculateWarehouseItemCardex(
     if (dCmp !== 0) return dCmp;
     const kCmp = kindOrder[a.kind] - kindOrder[b.kind];
     if (kCmp !== 0) return kCmp;
+    const nCmp = extractRefNum(a.documentRef) - extractRefNum(b.documentRef);
+    if (nCmp !== 0) return nCmp;
     return a.id.localeCompare(b.id);
   });
 
@@ -1394,13 +1456,13 @@ export function calculateWarehouseItemCardex(
     };
   });
 
-  // Apply date & text search filters for display
+  // Apply date & text search filters for display (including referenceCode & QR!)
   const q = (filters.search || '').trim().toLowerCase();
   const displayRows = withRunning.filter((r) => {
     if (filters.fromDate && r.date !== 'ابتدای دوره' && r.date < filters.fromDate) return false;
     if (filters.toDate && r.date !== 'ابتدای دوره' && r.date > filters.toDate) return false;
     if (q) {
-      const hay = `${r.movementLabel} ${r.documentRef} ${r.warehousePath} ${r.packageSummary} ${r.counterparty} ${r.notes || ''}`.toLowerCase();
+      const hay = `${r.movementLabel} ${r.documentRef} ${r.referenceCode || ''} ${r.warehousePath} ${r.packageSummary} ${r.counterparty} ${r.notes || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1464,6 +1526,7 @@ export interface WarehouseMovementRow {
   colorName: string;
   packageLabel: string;
   qrOrRef: string;
+  referenceCode?: string;
   documentType: string;
   documentNumber: string | number;
   contactName: string;
@@ -1522,6 +1585,12 @@ export function calculateWarehouseMovements(
   const receiptLinkedInvoiceIds = new Set<string>();
   const labelPurchaseInvoiceIds = new Set<string>();
   const labelDispatchIds = new Set<string>();
+  const openingTrackedByProduct = new Map<string, number>();
+  const labelMap = new Map(fabricLabels.map((l) => [l.id, l]));
+  const qrToRefMap = new Map<string, string>();
+  fabricLabels.forEach((l) => {
+    qrToRefMap.set(l.qrCode, getLabelReferenceCode(l));
+  });
 
   // 1. Warehouse Receipts
   warehouseReceipts.forEach((rcp) => {
@@ -1532,6 +1601,15 @@ export function calculateWarehouseMovements(
       const prod = productMap.get(item.productId);
       const qty = Number(item.weightKg) || 0;
       if (qty <= 0) return;
+      if (rcp.entryType === 'opening') {
+        openingTrackedByProduct.set(item.productId, (openingTrackedByProduct.get(item.productId) || 0) + qty);
+      }
+      const matchedLbl = item.labelId ? labelMap.get(item.labelId) : undefined;
+      const refCode = matchedLbl
+        ? getLabelReferenceCode(matchedLbl)
+        : item.qrCode
+        ? qrToRefMap.get(item.qrCode)
+        : `RCP-${rcp.receiptNumber}`;
       rawRows.push({
         id: `rcp-mv-${rcp.id}-${item.id || idx}`,
         date: rcp.date || 'ابتدای دوره',
@@ -1543,6 +1621,7 @@ export function calculateWarehouseMovements(
         colorName: item.colorName || '-',
         packageLabel: `${item.packageCount || 1} ${formatPkgTypeFa(item.packageType)}`,
         qrOrRef: item.qrCode || `رسید #${rcp.receiptNumber}`,
+        referenceCode: refCode,
         documentType: `رسید انبار #${rcp.receiptNumber}`,
         documentNumber: rcp.receiptNumber,
         contactName: rcp.supplierName || 'ورود انبار',
@@ -1561,6 +1640,7 @@ export function calculateWarehouseMovements(
     const prod = productMap.get(lbl.productId);
     const pkgText = formatPkgTypeFa(lbl.packageType);
     const weight = Number(lbl.weightKg) || 0;
+    const refCode = getLabelReferenceCode(lbl);
     if (lbl.purchaseInvoiceId) labelPurchaseInvoiceIds.add(lbl.purchaseInvoiceId);
     if (lbl.dispatchOrderId) labelDispatchIds.add(lbl.dispatchOrderId);
 
@@ -1572,6 +1652,10 @@ export function calculateWarehouseMovements(
         lbl.warehousePath ||
         getWarehouseFullPath(originWhId, warehouses) ||
         defaultWhPath;
+
+      if (lbl.entryType === 'opening') {
+        openingTrackedByProduct.set(lbl.productId, (openingTrackedByProduct.get(lbl.productId) || 0) + weight);
+      }
 
       const entryTypeLabel =
         lbl.entryType === 'production'
@@ -1593,6 +1677,7 @@ export function calculateWarehouseMovements(
         colorName: lbl.colorName || '-',
         packageLabel: pkgText,
         qrOrRef: lbl.qrCode,
+        referenceCode: refCode,
         documentType: entryTypeLabel,
         documentNumber: lbl.lotNumber || lbl.qrCode,
         contactName: lbl.supplierName || 'ورود انبار',
@@ -1620,6 +1705,7 @@ export function calculateWarehouseMovements(
         colorName: lbl.colorName || '-',
         packageLabel: pkgText,
         qrOrRef: lbl.qrCode,
+        referenceCode: refCode,
         documentType: lbl.dispatchNumber
           ? `حواله خروج / بیجک #${lbl.dispatchNumber}`
           : disp?.dispatchNumber
@@ -1652,6 +1738,9 @@ export function calculateWarehouseMovements(
             ? item.qrCodes[0]
             : `${item.qrCodes[0]} (+${item.qrCodes.length - 1})`
           : `انتقال #${tr.transferNumber}`;
+      const refList = (item.qrCodes || []).map((qr) => qrToRefMap.get(qr)).filter(Boolean) as string[];
+      const refCode =
+        refList.length === 1 ? refList[0] : refList.length > 1 ? `${refList[0]} (+${refList.length - 1})` : `TR-${tr.transferNumber}`;
 
       rawRows.push({
         id: `tr-mv-out-${tr.id}-${item.id || idx}`,
@@ -1664,6 +1753,7 @@ export function calculateWarehouseMovements(
         colorName: item.colorName || '-',
         packageLabel: pkgText,
         qrOrRef: qrText,
+        referenceCode: refCode,
         documentType: `حواله انتقال خروجی #${tr.transferNumber}`,
         documentNumber: tr.transferNumber,
         contactName: `مقصد: ${toPath}`,
@@ -1686,6 +1776,7 @@ export function calculateWarehouseMovements(
         colorName: item.colorName || '-',
         packageLabel: pkgText,
         qrOrRef: qrText,
+        referenceCode: refCode,
         documentType: `حواله انتقال ورودی #${tr.transferNumber}`,
         documentNumber: tr.transferNumber,
         contactName: `مبدا: ${fromPath}`,
@@ -1741,6 +1832,7 @@ export function calculateWarehouseMovements(
           ? `${item.unit || prod.unit} / ${prod.secondaryUnit}`
           : item.unit || prod?.unit || 'کیلوگرم',
         qrOrRef: inv.dispatchNumber ? `حواله #${inv.dispatchNumber}` : `برگ #${inv.invoiceNumber}`,
+        referenceCode: `DOC-${inv.invoiceNumber}`,
         documentType: docType,
         documentNumber: inv.invoiceNumber,
         contactName: inv.contactName,
@@ -1760,17 +1852,19 @@ export function calculateWarehouseMovements(
       const diff = Number(adj.diffQty) || 0;
       if (diff === 0) return;
       const isIn = diff > 0;
+      const adjRefs = (adj.qrCodes || []).map((qr) => qrToRefMap.get(qr)).filter(Boolean) as string[];
       rawRows.push({
         id: `adj-mv-${prod.id}-${adj.id || idx}`,
         date: adj.date,
-        warehouseId: defaultWhId,
-        warehousePath: prod.warehouseLocation || defaultWhPath,
+        warehouseId: adj.warehouseId || defaultWhId,
+        warehousePath: adj.warehousePath || prod.warehouseLocation || defaultWhPath,
         productId: prod.id,
         productCode: prod.code,
         productTitle: prod.title,
         colorName: '-',
         packageLabel: prod.unit,
         qrOrRef: adj.voucherNumber ? `انبارگردانی #${adj.voucherNumber}` : 'تعدیل انبارگردانی',
+        referenceCode: adjRefs.length === 1 ? adjRefs[0] : adjRefs.length > 1 ? `${adjRefs[0]} (+${adjRefs.length - 1})` : `ADJ-${idx + 1}`,
         documentType: isIn ? 'ورود مازاد انبارگردانی' : 'خروج کسری انبارگردانی',
         documentNumber: adj.voucherNumber || `ADJ-${idx + 1}`,
         contactName: adj.reason || 'شمارش فیزیکی',
@@ -1784,19 +1878,49 @@ export function calculateWarehouseMovements(
     });
   });
 
-  // Apply structural filters (warehouse + product + search) before chronological running balance
+  // 6. Opening stock rows (so movement ledger running balance NEVER falsely dips negative when products start with opening balance!)
+  products.forEach((prod) => {
+    const explicitInit = Number(prod.initialStock) || 0;
+    const alreadyTracked = openingTrackedByProduct.get(prod.id) || 0;
+    const remainingOpening = Number(Math.max(0, explicitInit - alreadyTracked).toFixed(3));
+    if (remainingOpening > 0) {
+      rawRows.push({
+        id: `open-mv-${prod.id}`,
+        date: 'ابتدای دوره',
+        warehouseId: defaultWhId,
+        warehousePath: prod.warehouseLocation || defaultWhPath,
+        productId: prod.id,
+        productCode: prod.code,
+        productTitle: prod.title,
+        colorName: '-',
+        packageLabel: prod.secondaryUnit ? `${prod.unit} / ${prod.secondaryUnit}` : prod.unit,
+        qrOrRef: 'افتتاحیه',
+        referenceCode: `OPEN-${prod.code}`,
+        documentType: 'موجودی اول دوره انبار',
+        documentNumber: 'افتتاحیه',
+        contactName: 'موجودی افتتاحیه',
+        direction: 'in',
+        unit: prod.unit,
+        inQty: remainingOpening,
+        outQty: 0,
+        runningBalance: 0,
+      });
+    }
+  });
+
+  // Apply structural filters (warehouse + product + search including referenceCode & QR!)
   const q = (filters.search || '').trim().toLowerCase();
   const baseFiltered = rawRows.filter((r) => {
     if (allowedWarehouseIds && !allowedWarehouseIds.has(r.warehouseId)) return false;
     if (filters.productId && filters.productId !== 'all' && r.productId !== filters.productId) return false;
     if (q) {
-      const hay = `${r.productTitle} ${r.productCode} ${r.warehousePath} ${r.colorName} ${r.qrOrRef} ${r.contactName} ${r.documentType} ${r.documentNumber}`.toLowerCase();
+      const hay = `${r.productTitle} ${r.productCode} ${r.warehousePath} ${r.colorName} ${r.qrOrRef} ${r.referenceCode || ''} ${r.contactName} ${r.documentType} ${r.documentNumber}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
-  // Sort chronologically (opening first, then date ascending, then IN before OUT on same date)
+  // Sort chronologically (opening first, then date ascending, then IN before OUT on same date, then numeric doc number)
   baseFiltered.sort((a, b) => {
     const aOpen = a.date === 'ابتدای دوره' ? 0 : 1;
     const bOpen = b.date === 'ابتدای دوره' ? 0 : 1;
@@ -1804,6 +1928,9 @@ export function calculateWarehouseMovements(
     const cmp = a.date.localeCompare(b.date);
     if (cmp !== 0) return cmp;
     if (a.direction !== b.direction) return a.direction === 'in' ? -1 : 1;
+    const aNum = Number(String(a.documentNumber).replace(/[^\d]/g, '')) || Number.MAX_SAFE_INTEGER;
+    const bNum = Number(String(b.documentNumber).replace(/[^\d]/g, '')) || Number.MAX_SAFE_INTEGER;
+    if (aNum !== bNum) return aNum - bNum;
     return a.id.localeCompare(b.id);
   });
 
@@ -2259,4 +2386,227 @@ export function calculateProfitAndLoss(
     netProfit,
     source: 'operational',
   };
+}
+
+export interface LabelLifecycleEvent {
+  id: string;
+  date: string;
+  stage: 'entry' | 'receipt' | 'purchase_invoice' | 'transfer' | 'stocktaking' | 'dispatch' | 'sales_invoice';
+  title: string;
+  reference: string;
+  warehousePath?: string;
+  counterparty?: string;
+  weightKg?: number;
+  details?: string;
+}
+
+export interface LabelTraceResult {
+  label: FabricLabel;
+  referenceCode: string;
+  product?: Product;
+  currentWarehousePath: string;
+  events: LabelLifecycleEvent[];
+}
+
+/**
+ * Full end-to-end barcode / reference-code traceability for a single roll/compact label.
+ * Matches QR code, Reference Code (کد ارجاع), or Lot number.
+ */
+export function traceLabelLifecycle(
+  rawQuery: string,
+  fabricLabels: FabricLabel[],
+  products: Product[],
+  warehouses: Warehouse[],
+  warehouseReceipts: WarehouseReceipt[] = [],
+  warehouseTransfers: WarehouseTransfer[] = [],
+  dispatchOrders: DispatchOrder[] = [],
+  invoices: Invoice[] = []
+): LabelTraceResult[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const receiptMap = new Map(warehouseReceipts.map((r) => [r.id, r]));
+  const dispatchMap = new Map(dispatchOrders.map((d) => [d.id, d]));
+  const invoiceMap = new Map(invoices.map((i) => [i.id, i]));
+
+  const matched = fabricLabels.filter((lbl) => {
+    const ref = getLabelReferenceCode(lbl).toLowerCase();
+    return (
+      lbl.qrCode.toLowerCase().includes(q) ||
+      ref.includes(q) ||
+      (lbl.lotNumber && lbl.lotNumber.toLowerCase().includes(q))
+    );
+  });
+
+  return matched.map((lbl) => {
+    const refCode = getLabelReferenceCode(lbl);
+    const product = productMap.get(lbl.productId);
+    const currentWhPath =
+      lbl.warehousePath || getWarehouseFullPath(lbl.warehouseId, warehouses) || 'انبار مرکزی';
+    const events: LabelLifecycleEvent[] = [];
+
+    // 1. Entry / Scale Receipt
+    const firstTransfer = lbl.transferHistory && lbl.transferHistory.length > 0 ? lbl.transferHistory[0] : null;
+    const originWhPath = firstTransfer?.fromWarehousePath || currentWhPath;
+    const rcp = lbl.receiptId ? receiptMap.get(lbl.receiptId) : undefined;
+    if (rcp) {
+      events.push({
+        id: `ev-rcp-${rcp.id}`,
+        date: rcp.date || lbl.entryDate,
+        stage: 'receipt',
+        title:
+          rcp.entryType === 'production'
+            ? 'ثبت در رسید انبار (ورود از تولید)'
+            : rcp.entryType === 'opening'
+            ? 'ثبت موجودی اول دوره'
+            : 'توزین باسکول و صدور رسید انبار',
+        reference: `رسید #${rcp.receiptNumber}`,
+        warehousePath: rcp.warehousePath || originWhPath,
+        counterparty: rcp.supplierName || lbl.supplierName,
+        weightKg: lbl.weightKg,
+        details: [lbl.lotNumber ? `پارت ${lbl.lotNumber}` : '', rcp.notes].filter(Boolean).join(' — ') || undefined,
+      });
+    } else {
+      events.push({
+        id: `ev-in-${lbl.id}`,
+        date: lbl.entryDate || lbl.createdAt,
+        stage: 'entry',
+        title:
+          lbl.entryType === 'production'
+            ? 'صدور لیبل تولید و ورود به انبار'
+            : lbl.entryType === 'opening'
+            ? 'ثبت موجودی اول دوره با لیبل'
+            : 'صدور لیبل و ورود به انبار',
+        reference: lbl.qrCode,
+        warehousePath: originWhPath,
+        counterparty: lbl.supplierName,
+        weightKg: lbl.weightKg,
+        details: [lbl.lotNumber ? `پارت ${lbl.lotNumber}` : '', lbl.notes].filter(Boolean).join(' — ') || undefined,
+      });
+    }
+
+    // 2. Linked Purchase Invoice
+    const purInv = lbl.purchaseInvoiceId ? invoiceMap.get(lbl.purchaseInvoiceId) : undefined;
+    if (purInv) {
+      events.push({
+        id: `ev-pur-${purInv.id}`,
+        date: purInv.date,
+        stage: 'purchase_invoice',
+        title: 'ثبت فاکتور خرید مرتبط',
+        reference: `فاکتور خرید #${purInv.invoiceNumber}`,
+        counterparty: purInv.contactName,
+        weightKg: lbl.weightKg,
+      });
+    }
+
+    // 3. Inter-Warehouse Transfers (from label history or transfers collection)
+    if (lbl.transferHistory && lbl.transferHistory.length > 0) {
+      lbl.transferHistory.forEach((th, idx) => {
+        events.push({
+          id: `ev-th-${th.id || idx}`,
+          date: th.date,
+          stage: 'transfer',
+          title: `انتقال بین انبارها (#${th.transferNumber})`,
+          reference: `حواله انتقال #${th.transferNumber}`,
+          warehousePath: `${th.fromWarehousePath} ← ${th.toWarehousePath}`,
+          weightKg: lbl.weightKg,
+          details: th.notes,
+        });
+      });
+    } else {
+      warehouseTransfers.forEach((tr) => {
+        const hit = tr.items.some((it) => it.qrCodes?.includes(lbl.qrCode));
+        if (!hit) return;
+        events.push({
+          id: `ev-tr-${tr.id}`,
+          date: tr.date,
+          stage: 'transfer',
+          title: `انتقال بین انبارها (#${tr.transferNumber})`,
+          reference: `حواله انتقال #${tr.transferNumber}`,
+          warehousePath: `${tr.fromWarehousePath || getWarehouseFullPath(tr.fromWarehouseId, warehouses)} ← ${
+            tr.toWarehousePath || getWarehouseFullPath(tr.toWarehouseId, warehouses)
+          }`,
+          weightKg: lbl.weightKg,
+          details: tr.notes,
+        });
+      });
+    }
+
+    // 4. Stocktaking Adjustments referencing this QR
+    (product?.stockAdjustments || []).forEach((adj, idx) => {
+      if (!adj.qrCodes || !adj.qrCodes.includes(lbl.qrCode)) return;
+      events.push({
+        id: `ev-adj-${adj.id || idx}`,
+        date: adj.date,
+        stage: 'stocktaking',
+        title: adj.diffQty >= 0 ? 'انبارگردانی (مازاد / بازیابی لیبل)' : 'انبارگردانی (کسری لیبل)',
+        reference: adj.voucherNumber ? `سند #${adj.voucherNumber}` : `ADJ-${idx + 1}`,
+        warehousePath: adj.warehousePath || currentWhPath,
+        weightKg: lbl.weightKg,
+        details: adj.reason,
+      });
+    });
+
+    // 5. Dispatch Order / Bijak
+    const disp = lbl.dispatchOrderId ? dispatchMap.get(lbl.dispatchOrderId) : undefined;
+    if (disp || lbl.status === 'dispatched' || lbl.status === 'reserved') {
+      events.push({
+        id: `ev-disp-${disp?.id || lbl.id}`,
+        date: lbl.dispatchedDate || disp?.date || lbl.entryDate,
+        stage: 'dispatch',
+        title:
+          lbl.status === 'dispatched'
+            ? 'خروج قطعی با حواله خروج / بیجک'
+            : 'رزرو شده در حواله خروج',
+        reference: disp ? `حواله #${disp.dispatchNumber}` : lbl.dispatchNumber ? `حواله #${lbl.dispatchNumber}` : lbl.qrCode,
+        warehousePath: currentWhPath,
+        counterparty: lbl.dispatchedToContactName || disp?.contactName,
+        weightKg: lbl.weightKg,
+        details: disp?.warehouseNotes,
+      });
+    }
+
+    // 6. Final Sales Invoice
+    const saleInv = lbl.finalInvoiceId
+      ? invoiceMap.get(lbl.finalInvoiceId)
+      : disp?.finalInvoiceId
+      ? invoiceMap.get(disp.finalInvoiceId)
+      : undefined;
+    if (saleInv) {
+      events.push({
+        id: `ev-sale-${saleInv.id}`,
+        date: saleInv.date,
+        stage: 'sales_invoice',
+        title: 'صدور فاکتور فروش نهایی',
+        reference: `فاکتور فروش #${saleInv.invoiceNumber}`,
+        counterparty: saleInv.contactName,
+        weightKg: lbl.weightKg,
+      });
+    }
+
+    const stageOrder: Record<LabelLifecycleEvent['stage'], number> = {
+      entry: 1,
+      receipt: 1,
+      purchase_invoice: 2,
+      transfer: 3,
+      stocktaking: 4,
+      dispatch: 5,
+      sales_invoice: 6,
+    };
+
+    events.sort((a, b) => {
+      const dCmp = (a.date || '').localeCompare(b.date || '');
+      if (dCmp !== 0) return dCmp;
+      return stageOrder[a.stage] - stageOrder[b.stage];
+    });
+
+    return {
+      label: lbl,
+      referenceCode: refCode,
+      product,
+      currentWarehousePath: currentWhPath,
+      events,
+    };
+  });
 }

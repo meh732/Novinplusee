@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
-import { FabricLabel, Warehouse } from '../types/accounting';
+import JsBarcode from 'jsbarcode';
+import { FabricLabel, LabelTemplateSettings, Warehouse } from '../types/accounting';
 
 export interface WarehouseTreeNode {
   warehouse: Warehouse;
@@ -147,6 +148,74 @@ export async function generateQrDataUrl(text: string, width = 180): Promise<stri
     return '';
   }
 }
+
+export function generateBarcode128DataUrl(text: string): string {
+  try {
+    if (typeof document === 'undefined' || !text) return '';
+    const canvas = document.createElement('canvas');
+    JsBarcode(canvas, text, {
+      format: 'CODE128',
+      displayValue: false,
+      margin: 2,
+      height: 44,
+      width: 1.8,
+      lineColor: '#0f172a',
+      background: '#ffffff',
+    });
+    return canvas.toDataURL('image/png');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Generates or returns a concise, human-readable, deterministic reference code
+ * displayed directly under every barcode/QR and indexed across Cardex & traceability.
+ */
+export function getLabelReferenceCode(lbl: Pick<FabricLabel, 'id' | 'qrCode' | 'referenceCode' | 'receiptNumber' | 'productCode'>): string {
+  if (lbl.referenceCode && lbl.referenceCode.trim()) return lbl.referenceCode.trim().toUpperCase();
+  const base = `${lbl.qrCode || ''}|${lbl.id || ''}`;
+  let hash = 2166136261;
+  for (let i = 0; i < base.length; i++) {
+    hash ^= base.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const code4 = ((hash >>> 0) % 46656).toString(36).toUpperCase().padStart(3, '0');
+  const receiptPart = lbl.receiptNumber ? `R${lbl.receiptNumber}` : (lbl.productCode || '').replace(/[^A-Za-z0-9]/g, '').slice(-3).toUpperCase() || 'LBL';
+  return `RF-${receiptPart}-${code4}`;
+}
+
+export const LABEL_SIZE_PRESETS: { id: string; label: string; widthMm: number; heightMm: number }[] = [
+  { id: '50x30', label: '۵۰×۳۰ mm (کوچک حرارتی)', widthMm: 50, heightMm: 30 },
+  { id: '60x40', label: '۶۰×۴۰ mm (حرارتی رایج)', widthMm: 60, heightMm: 40 },
+  { id: '70x50', label: '۷۰×۵۰ mm (متوسط)', widthMm: 70, heightMm: 50 },
+  { id: '80x50', label: '۸۰×۵۰ mm (استاندارد طاقه)', widthMm: 80, heightMm: 50 },
+  { id: '100x60', label: '۱۰۰×۶۰ mm (بزرگ انبار)', widthMm: 100, heightMm: 60 },
+  { id: '100x80', label: '۱۰۰×۸۰ mm (کامل با بارکد دوگانه)', widthMm: 100, heightMm: 80 },
+  { id: '100x100', label: '۱۰۰×۱۰۰ mm (مربعی طاقه/کارتن)', widthMm: 100, heightMm: 100 },
+];
+
+export const DEFAULT_LABEL_TEMPLATE: LabelTemplateSettings = {
+  presetId: '80x50',
+  widthMm: 80,
+  heightMm: 50,
+  barcodeMode: 'both',
+  layoutStyle: 'classic',
+  fontScale: 'md',
+  showCompanyName: true,
+  showProductTitle: true,
+  showProductCode: true,
+  showPackageType: true,
+  showWeightKg: true,
+  showColor: true,
+  showLotNumber: true,
+  showWarehouse: true,
+  showReceiptNumber: true,
+  showEntryDate: true,
+  showSupplier: false,
+  showReferenceCode: true,
+  showNotes: false,
+};
 
 export const COMMON_FABRIC_COLORS: { name: string; hex: string }[] = [
   { name: 'سفید', hex: '#f8fafc' },

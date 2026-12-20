@@ -177,7 +177,7 @@ export const ProductsInventoryView: React.FC = () => {
     setSecondaryUnit(getProductSecondaryUnit(p));
     setBuyPrice(p.buyPrice || cardex.effectiveBuyPrice || 0);
     setSalePrice(p.salePrice);
-    setStockQuantity(cardex.initialStock);
+    setStockQuantity(Math.max(0, Number(p.initialStock) || 0));
     setReorderPoint(p.reorderPoint);
     setDescription(p.description || '');
     setIsProductModalOpen(true);
