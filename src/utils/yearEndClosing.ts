@@ -121,9 +121,12 @@ export function validateBarcodeForSale(
     };
   }
 
-  // 2. Locate active label
+  // 2. Locate active label (by id, qrCode, or referenceCode)
   const label = fabricLabels.find(
-    (l) => normalizeBarcode(l.id) === normalized || normalizeBarcode(l.qrCode) === normalized
+    (l) =>
+      normalizeBarcode(l.id) === normalized ||
+      normalizeBarcode(l.qrCode) === normalized ||
+      (l.referenceCode && normalizeBarcode(l.referenceCode) === normalized)
   );
   if (!label) {
     return {

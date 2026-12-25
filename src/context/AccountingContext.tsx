@@ -909,6 +909,16 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     try {
       localStorage.setItem(STORAGE_KEYS.CONSUMED_BARCODES, JSON.stringify(consumedBarcodes));
     } catch (e) { console.error('Error saving consumedBarcodes', e); }
+    if (warehouseOpsHydratedRef.current) {
+      const payload = {
+        receipts: warehouseReceipts,
+        transfers: warehouseTransfers,
+        consumedBarcodes,
+        updatedAt: new Date().toISOString(),
+      };
+      saveLocalWarehouseOps(payload);
+      void pushServerWarehouseOps(payload);
+    }
   }, [consumedBarcodes]);
 
   useEffect(() => {
@@ -917,18 +927,32 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch (e) { console.error('Error saving dispatchOrders', e); }
   }, [dispatchOrders]);
 
-  // Hydrate warehouse receipts & transfers from central server on startup
+  // Hydrate warehouse receipts, transfers & single-use consumed barcodes from central server on startup
   useEffect(() => {
     let active = true;
     const hydrate = async () => {
       const serverOps = await fetchServerWarehouseOps();
       if (!active) return;
-      warehouseOpsHydratedRef.current = true;
-      if (serverOps && (serverOps.receipts.length > 0 || serverOps.transfers.length > 0)) {
-        setWarehouseReceipts(serverOps.receipts);
-        setWarehouseTransfers(serverOps.transfers);
+      if (serverOps) {
+        if (serverOps.receipts.length > 0 || serverOps.transfers.length > 0) {
+          setWarehouseReceipts(serverOps.receipts);
+          setWarehouseTransfers(serverOps.transfers);
+        }
+        if (Array.isArray(serverOps.consumedBarcodes) && serverOps.consumedBarcodes.length > 0) {
+          setConsumedBarcodes((prev) => {
+            const merged = new Map<string, ConsumedBarcodeRecord>();
+            prev.forEach((rec) => {
+              if (rec?.normalizedCode) merged.set(rec.normalizedCode, rec);
+            });
+            serverOps.consumedBarcodes!.forEach((rec) => {
+              if (rec?.normalizedCode) merged.set(rec.normalizedCode, rec);
+            });
+            return Array.from(merged.values());
+          });
+        }
         saveLocalWarehouseOps(serverOps);
       }
+      warehouseOpsHydratedRef.current = true;
     };
     void hydrate();
     return () => {
@@ -936,10 +960,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, []);
 
-  const persistWarehouseOps = (nextReceipts: WarehouseReceipt[], nextTransfers: WarehouseTransfer[]) => {
+  const persistWarehouseOps = (
+    nextReceipts: WarehouseReceipt[],
+    nextTransfers: WarehouseTransfer[],
+    nextConsumed?: ConsumedBarcodeRecord[],
+    replaceConsumedBarcodes = false
+  ) => {
     const payload = {
       receipts: nextReceipts,
       transfers: nextTransfers,
+      consumedBarcodes: nextConsumed ?? consumedBarcodes,
+      replaceConsumedBarcodes,
       updatedAt: new Date().toISOString(),
     };
     saveLocalWarehouseOps(payload);
@@ -1759,13 +1790,27 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           ? productCategories.find((c) => c.id === prdData.categoryId)
           : undefined;
 
-        // Calculate net movements from ALL matching invoice rows and stocktaking for this product
+        // Calculate net movements from ALL matching invoice rows, stocktaking, open receipts, and un-invoiced dispatches
         let netMovement = 0;
         invoices.forEach((inv) => {
           inv.items.forEach((item) => {
             if (item.productId !== p.id) return;
             if (inv.type === 'purchase' || inv.type === 'sales_return') netMovement += item.quantity;
             else if (inv.type === 'sales' || inv.type === 'purchase_return') netMovement -= item.quantity;
+          });
+        });
+        warehouseReceipts.forEach((rcp) => {
+          if (rcp.status !== 'open' || rcp.entryType === 'opening') return;
+          (rcp.items || []).forEach((item) => {
+            if (item.productId === p.id) netMovement += Number(item.weightKg) || 0;
+          });
+        });
+        dispatchOrders.forEach((ord) => {
+          if (ord.status !== 'warehouse_finalized' || ord.finalInvoiceId) return;
+          (ord.lines || []).forEach((line) => {
+            if (line.productId === p.id) {
+              netMovement -= Number(line.actualWeightKg || line.requestedWeightKg) || 0;
+            }
           });
         });
         (prdData.stockAdjustments || p.stockAdjustments || []).forEach((adj) => {
@@ -1940,6 +1985,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     if (currentSig !== nextSig) {
       const activeYear = settings.financialYear || '1403';
+      const openingTotalDebit = openingItems.reduce((s, it) => s + (Number(it.debit) || 0), 0);
+      const openingTotalCredit = openingItems.reduce((s, it) => s + (Number(it.credit) || 0), 0);
       const updatedOpeningVoucher: JournalVoucher = {
         id: existingOpening?.id || 'vch-opening-auto',
         voucherNumber: existingOpening?.voucherNumber || 101,
@@ -1953,6 +2000,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         sourceType: 'manual',
         createdAt: existingOpening?.createdAt || getCurrentShamsiDate(),
         items: openingItems,
+        totalDebit: openingTotalDebit,
+        totalCredit: openingTotalCredit,
       };
 
       setVouchers((prev) => {
@@ -1997,44 +2046,108 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     if (validAdjustments.length === 0) return null;
 
-    setProducts((prevProducts) =>
-      prevProducts.map((p) => {
-        const adj = validAdjustments.find((a) => a.productId === p.id);
-        if (!adj) return p;
-
+    const voucherLines: VoucherItem[] = [];
+    let totalSurplus = 0;
+    let totalDeficit = 0;
+    const validAdjDetails = validAdjustments
+      .map((adj) => {
+        const p = products.find((prd) => prd.id === adj.productId);
+        if (!p) return null;
         const diffQty = Number((adj.countedQty - p.stockQuantity).toFixed(3));
         const unitCost = p.buyPrice || 0;
-        netValueDiff += diffQty * unitCost;
+        const valueDiff = Math.round(diffQty * unitCost);
+        if (valueDiff > 0) totalSurplus += valueDiff;
+        else if (valueDiff < 0) totalDeficit += Math.abs(valueDiff);
         changedItemsSummary.push(
           `${p.title} (${diffQty > 0 ? '+' + diffQty + ' اضافه' : diffQty + ' کسری'})`
         );
+        return { adj, p, diffQty, unitCost, valueDiff };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const willCreateVoucher = Boolean(settings.autoGenerateVouchers && (totalSurplus > 0 || totalDeficit > 0));
+
+    setProducts((prevProducts) =>
+      prevProducts.map((p) => {
+        const detail = validAdjDetails.find((d) => d.p.id === p.id);
+        if (!detail) return p;
 
         const newAdjRecord = {
           id: `stk-adj-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
           date: opDate,
           systemQty: p.stockQuantity,
-          countedQty: adj.countedQty,
-          diffQty,
-          unitCost,
-          reason: adj.reason || notes || 'تعدیل موجودی در انبارگردانی دوره',
-          voucherId: settings.autoGenerateVouchers && Math.abs(diffQty * unitCost) > 0 ? voucherId : undefined,
-          voucherNumber: settings.autoGenerateVouchers && Math.abs(diffQty * unitCost) > 0 ? nextVoucherNo : undefined,
-          warehouseId: adj.warehouseId,
-          warehousePath: adj.warehousePath,
-          qrCodes: adj.qrCodes,
+          countedQty: detail.adj.countedQty,
+          diffQty: detail.diffQty,
+          unitCost: detail.unitCost,
+          reason: detail.adj.reason || notes || 'تعدیل موجودی در انبارگردانی دوره',
+          voucherId: willCreateVoucher && Math.abs(detail.valueDiff) > 0 ? voucherId : undefined,
+          voucherNumber: willCreateVoucher && Math.abs(detail.valueDiff) > 0 ? nextVoucherNo : undefined,
+          warehouseId: detail.adj.warehouseId,
+          warehousePath: detail.adj.warehousePath,
+          qrCodes: detail.adj.qrCodes,
         };
 
         return {
           ...p,
-          stockQuantity: adj.countedQty,
+          stockQuantity: detail.adj.countedQty,
           stockAdjustments: [...(p.stockAdjustments || []), newAdjRecord],
         };
       })
     );
 
-    if (settings.autoGenerateVouchers && Math.abs(netValueDiff) > 0) {
-      const absVal = Math.abs(netValueDiff);
-      const isSurplus = netValueDiff > 0;
+    if (willCreateVoucher) {
+      validAdjDetails.forEach((d, idx) => {
+        if (d.valueDiff === 0) return;
+        const absVal = Math.abs(d.valueDiff);
+        if (d.valueDiff > 0) {
+          voucherLines.push(
+            {
+              id: `vi-stk-deb-${Date.now()}-${idx}`,
+              accountCode: '10401',
+              accountTitle: 'موجودی کالای انبار مرکزی',
+              tafsiliId: d.p.id,
+              tafsiliTitle: d.p.title || d.p.name || 'کالا',
+              description: `اضافه انبارگردانی ${d.p.title} (${d.diffQty > 0 ? '+' : ''}${d.diffQty})`,
+              debit: absVal,
+              credit: 0,
+            },
+            {
+              id: `vi-stk-crd-${Date.now()}-${idx}`,
+              accountCode: '60401',
+              accountTitle: 'تعدیل کسری و اضافات انبارگردانی',
+              tafsiliTitle: 'کسری و اضافات انبارگردانی',
+              description: `ثبت مازاد انبارگردانی ${d.p.title}`,
+              debit: 0,
+              credit: absVal,
+            }
+          );
+        } else {
+          voucherLines.push(
+            {
+              id: `vi-stk-deb-${Date.now()}-${idx}`,
+              accountCode: '60401',
+              accountTitle: 'تعدیل کسری و اضافات انبارگردانی',
+              tafsiliTitle: 'کسری و اضافات انبارگردانی',
+              description: `ثبت کسری انبارگردانی ${d.p.title} (${d.diffQty})`,
+              debit: absVal,
+              credit: 0,
+            },
+            {
+              id: `vi-stk-crd-${Date.now()}-${idx}`,
+              accountCode: '10401',
+              accountTitle: 'موجودی کالای انبار مرکزی',
+              tafsiliId: d.p.id,
+              tafsiliTitle: d.p.title || d.p.name || 'کالا',
+              description: `کاهش موجودی انبار مرکزی بابت کسری ${d.p.title}`,
+              debit: 0,
+              credit: absVal,
+            }
+          );
+        }
+      });
+
+      const totalDebit = voucherLines.reduce((s, it) => s + (Number(it.debit) || 0), 0);
+      const totalCredit = voucherLines.reduce((s, it) => s + (Number(it.credit) || 0), 0);
 
       const stockVoucher: JournalVoucher = {
         id: voucherId,
@@ -2048,47 +2161,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         isAutoGenerated: true,
         sourceType: 'stocktaking',
         createdAt: getCurrentShamsiDate(),
-        items: isSurplus
-          ? [
-              {
-                id: `vi-stk-deb-${Date.now()}`,
-                accountCode: '10401',
-                accountTitle: 'موجودی کالای انبار مرکزی',
-                tafsiliTitle: 'افزایش موجودی انبارگردانی',
-                description: `ثبت اضافه انبارگردانی (${changedItemsSummary.join('، ')})`,
-                debit: absVal,
-                credit: 0,
-              },
-              {
-                id: `vi-stk-crd-${Date.now()}`,
-                accountCode: '60401',
-                accountTitle: 'تعدیل کسری و اضافات انبارگردانی',
-                tafsiliTitle: 'کسری و اضافات انبارگردانی',
-                description: `ثبت مازاد انبارگردانی مطابق صورتجلسه انبار`,
-                debit: 0,
-                credit: absVal,
-              },
-            ]
-          : [
-              {
-                id: `vi-stk-deb-${Date.now()}`,
-                accountCode: '60401',
-                accountTitle: 'تعدیل کسری و اضافات انبارگردانی',
-                tafsiliTitle: 'کسری و اضافات انبارگردانی',
-                description: `ثبت کسری انبارگردانی (${changedItemsSummary.join('، ')})`,
-                debit: absVal,
-                credit: 0,
-              },
-              {
-                id: `vi-stk-crd-${Date.now()}`,
-                accountCode: '10401',
-                accountTitle: 'موجودی کالای انبار مرکزی',
-                tafsiliTitle: 'کاهش موجودی انبارگردانی',
-                description: `کاهش موجودی انبار مرکزی طبق صورتجلسه انبارگردانی`,
-                debit: 0,
-                credit: absVal,
-              },
-            ],
+        items: voucherLines,
+        totalDebit,
+        totalCredit,
       };
 
       setVouchers((prev) => [stockVoucher, ...prev]);
@@ -2101,11 +2176,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addVoucher = (vchData: Omit<JournalVoucher, 'id' | 'voucherNumber' | 'createdAt'> & { voucherNumber?: number }) => {
     const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
     const newVoucherNumber = vchData.voucherNumber || maxVoucherNumber + 1;
+    const totalDebit = (vchData.items || []).reduce((s, it) => s + (Number(it.debit) || 0), 0);
+    const totalCredit = (vchData.items || []).reduce((s, it) => s + (Number(it.credit) || 0), 0);
     const newVoucher: JournalVoucher = {
       gregorianDate: new Date().toISOString().split('T')[0],
       status: 'permanent',
       isAutoGenerated: false,
       ...vchData,
+      totalDebit: vchData.totalDebit ?? totalDebit,
+      totalCredit: vchData.totalCredit ?? totalCredit,
       id: `vch-${Date.now()}`,
       voucherNumber: newVoucherNumber,
       createdAt: getCurrentShamsiDate(),
@@ -2122,7 +2201,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const updateVoucher = (id: string, vchData: Partial<JournalVoucher>) => {
     if (!checkInMemoryPermission('canEdit')) return;
-    setVouchers((prev) => prev.map((v) => (v.id === id ? { ...v, ...vchData } : v)));
+    setVouchers((prev) =>
+      prev.map((v) => {
+        if (v.id !== id) return v;
+        const merged = { ...v, ...vchData };
+        if (vchData.items) {
+          merged.totalDebit = vchData.items.reduce((s, it) => s + (Number(it.debit) || 0), 0);
+          merged.totalCredit = vchData.items.reduce((s, it) => s + (Number(it.credit) || 0), 0);
+        }
+        return merged;
+      })
+    );
     void recordUserAuditEvent({
       actionType: 'update',
       module: 'accounting',
@@ -2335,13 +2424,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       inv.settlement.bankPayments.forEach((b) => {
         if (b.amount > 0) {
+          const bank = bankAccounts.find((bk) => bk.id === b.bankId);
+          const isPos = bank?.type === 'pos';
           items.push({
             id: `vi-${Date.now()}-${Math.random()}`,
-            accountCode: '10102',
-            accountTitle: 'حساب‌های بانکی ریالی',
+            accountCode: isPos ? '10104' : '10102',
+            accountTitle: isPos ? 'دستگاه‌های کارتخوان (POS)' : 'حساب‌های بانکی ریالی',
             tafsiliId: b.bankId,
             tafsiliTitle: b.bankTitle,
-            description: `پرداخت بانکی فاکتور خرید ${inv.invoiceNumber}`,
+            description: `پرداخت بانکی فاکتور خرید ${inv.invoiceNumber}${b.trackingCode ? ' (کد پیگیری: ' + b.trackingCode + ')' : ''}`,
             debit: 0,
             credit: b.amount,
           });
@@ -2439,10 +2530,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       inv.settlement.bankPayments.forEach((b) => {
         if (b.amount > 0) {
+          const bank = bankAccounts.find((bk) => bk.id === b.bankId);
+          const isPos = bank?.type === 'pos';
           items.push({
             id: `vi-${Date.now()}-${Math.random()}`,
-            accountCode: '10102',
-            accountTitle: 'حساب‌های بانکی ریالی',
+            accountCode: isPos ? '10104' : '10102',
+            accountTitle: isPos ? 'دستگاه‌های کارتخوان (POS)' : 'حساب‌های بانکی ریالی',
             tafsiliId: b.bankId,
             tafsiliTitle: b.bankTitle,
             description: `استرداد بانکی بابت برگشت از فروش ${inv.invoiceNumber}`,
@@ -2451,9 +2544,24 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           });
         }
       });
+      (inv.settlement.chequePayments || []).forEach((ch) => {
+        if (ch.amount > 0) {
+          items.push({
+            id: `vi-${Date.now()}-${Math.random()}`,
+            accountCode: '30201',
+            accountTitle: 'چک‌های پرداختنی عهده بانک‌ها',
+            tafsiliTitle: `چک عهده ${ch.bankName} به شماره ${ch.chequeNumber}`,
+            description: `صدور چک استردادی سررسید ${ch.dueDate} بابت برگشت از فروش ${inv.invoiceNumber}`,
+            debit: 0,
+            credit: ch.amount,
+          });
+        }
+      });
       const paidOnReturn =
         inv.settlement.cashPayments.reduce((s, c) => s + (c.amount || 0), 0) +
-        inv.settlement.bankPayments.reduce((s, b) => s + (b.amount || 0), 0);
+        inv.settlement.bankPayments.reduce((s, b) => s + (b.amount || 0), 0) +
+        (inv.settlement.chequePayments || []).reduce((s, ch) => s + (ch.amount || 0), 0) +
+        (inv.settlement?.discountAmount || 0);
       const remainingCreditCustomer = Math.max(0, inv.grandTotal - paidOnReturn);
       if (remainingCreditCustomer > 0) {
         items.push({
@@ -2469,10 +2577,17 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
       }
 
-      // Perpetual Inventory COGS Reversal on Sales Return
+      // Perpetual Inventory COGS Reversal on Sales Return (with latest purchase price fallback)
       const totalReturnCogs = inv.items.reduce((sum, item) => {
         const prd = products.find((p) => p.id === item.productId);
-        const unitCost = Number(prd?.buyPrice) || 0;
+        let unitCost = Number(prd?.buyPrice) || 0;
+        if (unitCost <= 0) {
+          const purInv = invoices.find(
+            (x) => x.type === 'purchase' && x.items.some((xi) => xi.productId === item.productId && xi.unitPrice > 0)
+          );
+          const purItem = purInv?.items.find((xi) => xi.productId === item.productId && xi.unitPrice > 0);
+          unitCost = purItem?.unitPrice || 0;
+        }
         return sum + Math.round((Number(item.quantity) || 0) * unitCost);
       }, 0);
       if (totalReturnCogs > 0) {
@@ -2512,10 +2627,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       inv.settlement.bankPayments.forEach((b) => {
         if (b.amount > 0) {
+          const bank = bankAccounts.find((bk) => bk.id === b.bankId);
+          const isPos = bank?.type === 'pos';
           items.push({
             id: `vi-${Date.now()}-${Math.random()}`,
-            accountCode: '10102',
-            accountTitle: 'حساب‌های بانکی ریالی',
+            accountCode: isPos ? '10104' : '10102',
+            accountTitle: isPos ? 'دستگاه‌های کارتخوان (POS)' : 'حساب‌های بانکی ریالی',
             tafsiliId: b.bankId,
             tafsiliTitle: b.bankTitle,
             description: `دریافت بانکی بابت برگشت از خرید ${inv.invoiceNumber}`,
@@ -2524,9 +2641,24 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           });
         }
       });
+      (inv.settlement.chequePayments || []).forEach((ch) => {
+        if (ch.amount > 0) {
+          items.push({
+            id: `vi-${Date.now()}-${Math.random()}`,
+            accountCode: '10201',
+            accountTitle: 'چک‌های دریافتی نزد صندوق',
+            tafsiliTitle: `چک ${ch.bankName} به شماره ${ch.chequeNumber}`,
+            description: `دریافت چک سررسید ${ch.dueDate} بابت برگشت از خرید ${inv.invoiceNumber}`,
+            debit: ch.amount,
+            credit: 0,
+          });
+        }
+      });
       const receivedOnReturn =
         inv.settlement.cashPayments.reduce((s, c) => s + (c.amount || 0), 0) +
-        inv.settlement.bankPayments.reduce((s, b) => s + (b.amount || 0), 0);
+        inv.settlement.bankPayments.reduce((s, b) => s + (b.amount || 0), 0) +
+        (inv.settlement.chequePayments || []).reduce((s, ch) => s + (ch.amount || 0), 0) +
+        (inv.settlement?.discountAmount || 0);
       const remainingDebitSupplier = Math.max(0, inv.grandTotal - receivedOnReturn);
       if (remainingDebitSupplier > 0) {
         items.push({
@@ -2789,12 +2921,13 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Auto-sync cheques from invoice into central treasury cheques
     if (createdInvoice.settlement?.chequePayments && createdInvoice.settlement.chequePayments.length > 0) {
-      const isSales = createdInvoice.type === 'sales' || createdInvoice.type === 'sales_return';
+      // Receive cheque on sales & purchase_return; issue payment cheque on purchase & sales_return
+      const isReceiveCheque = createdInvoice.type === 'sales' || createdInvoice.type === 'purchase_return';
       const newChequeRecords: ChequeRecord[] = createdInvoice.settlement.chequePayments
         .filter((cp) => cp.amount > 0)
         .map((cp, idx) => ({
           id: `chq-inv-${createdInvoice.id}-${idx}`,
-          type: isSales ? 'receive' : 'payment',
+          type: isReceiveCheque ? 'receive' : 'payment',
           chequeNumber: cp.chequeNumber,
           sayadId: cp.sayadId || '',
           bankName: cp.bankName || 'بانک',
@@ -2899,6 +3032,61 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
 
+    // Re-sync connected cheques when invoice is edited (preserving already progressed cheques safely)
+    const isReceiveCheque = updatedInv.type === 'sales' || updatedInv.type === 'purchase_return';
+    const nextInvChequePayments = (updatedInv.settlement?.chequePayments || []).filter((cp) => cp.amount > 0);
+    setCheques((prev) => {
+      const unrelated = prev.filter((c) => c.invoiceId !== id);
+      const existingForInv = prev.filter((c) => c.invoiceId === id);
+      let maxBack = prev.reduce((m, c) => {
+        const n = parseInt(String(c.backNumber || '').replace(/[^0-9]/g, ''), 10);
+        return Number.isFinite(n) && n > m ? n : m;
+      }, 1000);
+      const synced = nextInvChequePayments.map((cp, idx) => {
+        const prevChq = existingForInv.find(
+          (c) => c.chequeNumber === cp.chequeNumber && c.amount === cp.amount
+        ) || existingForInv[idx];
+        if (prevChq) {
+          return {
+            ...prevChq,
+            type: isReceiveCheque ? ('receive' as const) : ('payment' as const),
+            chequeNumber: cp.chequeNumber,
+            sayadId: cp.sayadId || prevChq.sayadId || '',
+            bankName: cp.bankName || prevChq.bankName || 'بانک',
+            branchName: cp.branchName || prevChq.branchName || '',
+            amount: cp.amount,
+            issueDate: updatedInv.date,
+            dueDate: cp.dueDate,
+            contactId: updatedInv.contactId,
+            contactName: updatedInv.contactName,
+            drawerName: cp.drawerName || updatedInv.contactName,
+            voucherId: updatedInv.voucherId,
+          };
+        }
+        maxBack += 1;
+        return {
+          id: `chq-inv-${updatedInv.id}-${idx}-${Date.now()}`,
+          type: isReceiveCheque ? ('receive' as const) : ('payment' as const),
+          chequeNumber: cp.chequeNumber,
+          sayadId: cp.sayadId || '',
+          bankName: cp.bankName || 'بانک',
+          branchName: cp.branchName || '',
+          amount: cp.amount,
+          issueDate: updatedInv.date,
+          dueDate: cp.dueDate,
+          contactId: updatedInv.contactId,
+          contactName: updatedInv.contactName,
+          drawerName: cp.drawerName || updatedInv.contactName,
+          status: 'pending' as const,
+          backNumber: String(maxBack),
+          voucherId: updatedInv.voucherId,
+          invoiceId: updatedInv.id,
+          createdAt: getCurrentShamsiDate(),
+        };
+      });
+      return [...synced, ...unrelated];
+    });
+
     setInvoices((prev) => prev.map((i) => (i.id === id ? updatedInv : i)));
     void recordUserAuditEvent({
       actionType: 'update',
@@ -2940,6 +3128,15 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         prev.map((l) => (l.purchaseInvoiceId === inv.id ? { ...l, purchaseInvoiceId: undefined } : l))
       );
     } else {
+      // Guard: prevent deleting a direct purchase invoice if any of its generated rolls are already reserved or sold
+      if (inv.type === 'purchase') {
+        const hasLockedRoll = fabricLabels.some(
+          (l) => l.purchaseInvoiceId === inv.id && !l.receiptId && (l.status === 'reserved' || l.status === 'dispatched')
+        );
+        if (hasLockedRoll) {
+          return false;
+        }
+      }
       // Revert product quantities (sum ALL rows per product)
       setProducts((prev) =>
         prev.map((p) => {
@@ -3003,12 +3200,23 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       let creditAccountCode = '10101';
       let creditAccountTitle = 'صندوق‌ها';
       if (createdExpense.paymentType === 'bank') {
-        creditAccountCode = '10102';
-        creditAccountTitle = 'حساب‌های بانکی ریالی';
+        const bank = bankAccounts.find((bk) => bk.id === createdExpense.sourceAccountId);
+        if (bank?.type === 'pos') {
+          creditAccountCode = '10104';
+          creditAccountTitle = 'دستگاه‌های کارتخوان (POS)';
+        } else {
+          creditAccountCode = '10102';
+          creditAccountTitle = 'حساب‌های بانکی ریالی';
+        }
       } else if (createdExpense.paymentType === 'credit') {
         creditAccountCode = '30101';
         creditAccountTitle = 'حساب‌های پرداختنی تجاری';
       }
+
+      const matchedBeneficiaryContact =
+        createdExpense.paymentType === 'credit' && createdExpense.beneficiary
+          ? contacts.find((c) => c.name === createdExpense.beneficiary)
+          : undefined;
 
       const autoVch: JournalVoucher = {
         id: `vch-auto-${Date.now()}`,
@@ -3032,13 +3240,18 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             id: `vi-exp-crd-${Date.now()}`,
             accountCode: creditAccountCode,
             accountTitle: creditAccountTitle,
-            tafsiliId: createdExpense.sourceAccountId,
-            tafsiliTitle: createdExpense.sourceAccountTitle || 'حساب پرداخت',
+            tafsiliId: createdExpense.paymentType === 'credit' ? matchedBeneficiaryContact?.id : createdExpense.sourceAccountId,
+            contactId: matchedBeneficiaryContact?.id,
+            tafsiliTitle: createdExpense.paymentType === 'credit'
+              ? createdExpense.beneficiary || 'بستانکار هزینه'
+              : createdExpense.sourceAccountTitle || 'حساب پرداخت',
             description: `پرداخت بابت ${createdExpense.accountTitle}${createdExpense.trackingNumber ? ' (کد: ' + createdExpense.trackingNumber + ')' : ''}`,
             debit: 0,
             credit: createdExpense.amount,
           },
         ],
+        totalDebit: createdExpense.amount,
+        totalCredit: createdExpense.amount,
         status: 'permanent',
         isAutoGenerated: true,
         sourceType: 'expense',
@@ -3070,12 +3283,23 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       let creditAccountCode = '10101';
       let creditAccountTitle = 'صندوق‌ها';
       if (updatedExp.paymentType === 'bank') {
-        creditAccountCode = '10102';
-        creditAccountTitle = 'حساب‌های بانکی ریالی';
+        const bank = bankAccounts.find((bk) => bk.id === updatedExp.sourceAccountId);
+        if (bank?.type === 'pos') {
+          creditAccountCode = '10104';
+          creditAccountTitle = 'دستگاه‌های کارتخوان (POS)';
+        } else {
+          creditAccountCode = '10102';
+          creditAccountTitle = 'حساب‌های بانکی ریالی';
+        }
       } else if (updatedExp.paymentType === 'credit') {
         creditAccountCode = '30101';
         creditAccountTitle = 'حساب‌های پرداختنی تجاری';
       }
+
+      const matchedBeneficiaryContact =
+        updatedExp.paymentType === 'credit' && updatedExp.beneficiary
+          ? contacts.find((c) => c.name === updatedExp.beneficiary)
+          : undefined;
 
       setVouchers((prev) =>
         prev.map((v) =>
@@ -3084,6 +3308,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 ...v,
                 date: updatedExp.date,
                 description: `ثبت هزینه شماره ${updatedExp.expenseNumber} - ${updatedExp.accountTitle}: ${updatedExp.description}`,
+                totalDebit: updatedExp.amount,
+                totalCredit: updatedExp.amount,
                 items: [
                   {
                     id: `vi-exp-deb-${Date.now()}`,
@@ -3098,8 +3324,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                     id: `vi-exp-crd-${Date.now()}`,
                     accountCode: creditAccountCode,
                     accountTitle: creditAccountTitle,
-                    tafsiliId: updatedExp.sourceAccountId,
-                    tafsiliTitle: updatedExp.sourceAccountTitle || 'حساب پرداخت',
+                    tafsiliId: updatedExp.paymentType === 'credit' ? matchedBeneficiaryContact?.id : updatedExp.sourceAccountId,
+                    contactId: matchedBeneficiaryContact?.id,
+                    tafsiliTitle: updatedExp.paymentType === 'credit'
+                      ? updatedExp.beneficiary || 'بستانکار هزینه'
+                      : updatedExp.sourceAccountTitle || 'حساب پرداخت',
                     description: `پرداخت بابت ${updatedExp.accountTitle}${updatedExp.trackingNumber ? ' (کد: ' + updatedExp.trackingNumber + ')' : ''}`,
                     debit: 0,
                     credit: updatedExp.amount,
@@ -3309,6 +3538,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
           ],
           type: 'cheque_receive',
+          totalDebit: createdCheque.amount,
+          totalCredit: createdCheque.amount,
           status: 'permanent',
           isAutoGenerated: true,
           sourceType: 'cheque',
@@ -3349,6 +3580,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
           ],
           type: 'cheque_payment',
+          totalDebit: createdCheque.amount,
+          totalCredit: createdCheque.amount,
           status: 'permanent',
           isAutoGenerated: true,
           sourceType: 'cheque',
@@ -3493,6 +3726,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
           ],
           type: 'cheque_deposit',
+          totalDebit: chq.amount,
+          totalCredit: chq.amount,
           status: 'permanent',
           isAutoGenerated: true,
           sourceType: 'cheque',
@@ -3562,6 +3797,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
           ],
           type: 'cheque_endorse',
+          totalDebit: chq.amount,
+          totalCredit: chq.amount,
           status: 'permanent',
           isAutoGenerated: true,
           sourceType: 'cheque',
@@ -3645,6 +3882,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               },
             ],
             type: 'cheque_pass',
+            totalDebit: chq.amount,
+            totalCredit: chq.amount,
             status: 'permanent',
             isAutoGenerated: true,
             sourceType: 'cheque',
@@ -3680,6 +3919,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               },
             ],
             type: 'cheque_pass',
+            totalDebit: chq.amount,
+            totalCredit: chq.amount,
             status: 'permanent',
             isAutoGenerated: true,
             sourceType: 'cheque',
@@ -3722,13 +3963,27 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (chq.type === 'receive') {
           const wasDeposited = chq.status === 'deposited';
           const wasEndorsed = chq.status === 'endorsed';
+          const endorsedVoucher = chq.endorsedVoucherId
+            ? vouchers.find((v) => v.id === chq.endorsedVoucherId)
+            : undefined;
+          const endorsedDebitLine = endorsedVoucher?.items.find((it) => it.debit > 0);
+          const endorsedContact = chq.endorsedToContactId
+            ? contacts.find((c) => c.id === chq.endorsedToContactId)
+            : undefined;
+          const endorsedAccCode =
+            endorsedDebitLine?.accountCode ||
+            (endorsedContact?.type === 'customer' ? '10301' : '30101');
+          const endorsedAccTitle =
+            endorsedDebitLine?.accountTitle ||
+            chartOfAccounts.find((a) => a.code === endorsedAccCode)?.title ||
+            (endorsedAccCode === '10301'
+              ? 'حساب‌های دریافتنی تجاری (مشتریان)'
+              : 'حساب‌های پرداختنی تجاری (تامین‌کنندگان)');
           const creditLine = wasEndorsed
             ? {
                 id: `vi-bnc-crd-${uid}`,
-                accountCode: '30101',
-                accountTitle:
-                  chartOfAccounts.find((a) => a.code === '30101')?.title ||
-                  'حساب‌های پرداختنی تجاری (تامین‌کنندگان)',
+                accountCode: endorsedAccCode,
+                accountTitle: endorsedAccTitle,
                 tafsiliId: chq.endorsedToContactId,
                 tafsiliTitle: chq.endorsedToContactName || 'گیرنده چک خرج‌شده',
                 contactId: chq.endorsedToContactId,
@@ -3776,6 +4031,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               creditLine,
             ],
             type: 'cheque_bounce',
+            totalDebit: chq.amount,
+            totalCredit: chq.amount,
             status: 'permanent',
             isAutoGenerated: true,
             sourceType: 'cheque',
@@ -3814,6 +4071,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               },
             ],
             type: 'cheque_bounce',
+            totalDebit: chq.amount,
+            totalCredit: chq.amount,
             status: 'permanent',
             isAutoGenerated: true,
             sourceType: 'cheque',
@@ -3913,6 +4172,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                     },
                   ],
             type: 'cheque_bounce',
+            totalDebit: chq.amount,
+            totalCredit: chq.amount,
             status: 'permanent',
             isAutoGenerated: true,
             sourceType: 'cheque',
@@ -4239,9 +4500,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const nextVoucherNo = maxVoucherNumber + 1;
 
       if (createdTx.type === 'receipt') {
-        // دریافت وجه: بدهکار صندوق/بانک مقصد | بستانکار طرف‌حساب/مشتری
+        // دریافت وجه: بدهکار صندوق/بانک مقصد | بستانکار طرف‌حساب (تفکیک مشتری ۱۰۳۰۱ / تامین‌کننده ۳۰۱۰۱)
         const destAccountCode = createdTx.paymentMethod === 'cash' ? '10101' : createdTx.paymentMethod === 'pos' ? '10104' : '10102';
         const destAccountTitle = createdTx.paymentMethod === 'cash' ? 'صندوق‌ها' : createdTx.paymentMethod === 'pos' ? 'دستگاه‌های کارتخوان (POS)' : 'حساب‌های بانکی ریالی';
+        const partyContact = createdTx.contactId ? contacts.find((c) => c.id === createdTx.contactId) : undefined;
+        const partyCode = partyContact?.type === 'supplier' ? '30101' : '10301';
+        const partyTitle = partyCode === '30101' ? 'حساب‌های پرداختنی تجاری (تامین‌کنندگان)' : 'حساب‌های دریافتنی تجاری (مشتریان)';
 
         const autoVch: JournalVoucher = {
           id: `vch-tx-rec-${Date.now()}`,
@@ -4262,8 +4526,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             },
             {
               id: `vi-tx-rec-crd-${Date.now()}`,
-              accountCode: '10301',
-              accountTitle: 'حساب‌های دریافتنی تجاری (مشتریان)',
+              accountCode: partyCode,
+              accountTitle: partyTitle,
               tafsiliId: createdTx.contactId,
               tafsiliTitle: createdTx.contactName || 'طرف‌حساب',
               contactId: createdTx.contactId,
@@ -4272,6 +4536,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               credit: createdTx.amount,
             },
           ],
+          totalDebit: createdTx.amount,
+          totalCredit: createdTx.amount,
           type: 'receipt',
           status: 'permanent',
           isAutoGenerated: true,
@@ -4283,9 +4549,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         createdTx.voucherId = autoVch.id;
         setVouchers((prev) => [autoVch, ...prev]);
       } else if (createdTx.type === 'payment') {
-        // پرداخت وجه: بدهکار طرف‌حساب/تامین‌کننده | بستانکار بانک/صندوق مبدا
-        const srcAccountCode = createdTx.paymentMethod === 'cash' ? '10101' : '10102';
-        const srcAccountTitle = createdTx.paymentMethod === 'cash' ? 'صندوق‌ها' : 'حساب‌های بانکی ریالی';
+        // پرداخت وجه: بدهکار طرف‌حساب (تفکیک مشتری ۱۰۳۰۱ / تامین‌کننده ۳۰۱۰۱) | بستانکار بانک/صندوق/کارتخوان مبدا
+        const srcAccountCode = createdTx.paymentMethod === 'cash' ? '10101' : createdTx.paymentMethod === 'pos' ? '10104' : '10102';
+        const srcAccountTitle = createdTx.paymentMethod === 'cash' ? 'صندوق‌ها' : createdTx.paymentMethod === 'pos' ? 'دستگاه‌های کارتخوان (POS)' : 'حساب‌های بانکی ریالی';
+        const partyContact = createdTx.contactId ? contacts.find((c) => c.id === createdTx.contactId) : undefined;
+        const partyCode = partyContact?.type === 'customer' ? '10301' : '30101';
+        const partyTitle = partyCode === '10301' ? 'حساب‌های دریافتنی تجاری (مشتریان)' : 'حساب‌های پرداختنی تجاری (تامین‌کنندگان)';
 
         const autoVch: JournalVoucher = {
           id: `vch-tx-pay-${Date.now()}`,
@@ -4296,8 +4565,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           items: [
             {
               id: `vi-tx-pay-deb-${Date.now()}`,
-              accountCode: '30101',
-              accountTitle: 'حساب‌های پرداختنی تجاری (تامین‌کنندگان)',
+              accountCode: partyCode,
+              accountTitle: partyTitle,
               tafsiliId: createdTx.contactId,
               tafsiliTitle: createdTx.contactName || 'طرف‌حساب',
               contactId: createdTx.contactId,
@@ -4316,6 +4585,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               credit: createdTx.amount,
             },
           ],
+          totalDebit: createdTx.amount,
+          totalCredit: createdTx.amount,
           type: 'payment',
           status: 'permanent',
           isAutoGenerated: true,
@@ -4366,6 +4637,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               credit: createdTx.amount,
             },
           ],
+          totalDebit: createdTx.amount,
+          totalCredit: createdTx.amount,
           type: 'transfer',
           status: 'permanent',
           isAutoGenerated: true,
@@ -5004,6 +5277,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setCheques(result.nextYearCheques);
     // Transfer ONLY in-stock fabric barcodes to the new year (sold ones remain archived & locked)
     setFabricLabels(result.nextYearFabricLabels);
+    // Clear prior-year warehouse receipts & transfers so they are never double-counted with opening labels
+    setWarehouseReceipts([]);
+    setWarehouseTransfers([]);
+    persistWarehouseOps([], []);
 
     // Activate new year in settings
     setSettings((prev) => ({
@@ -5031,17 +5308,26 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const bank = bankAccounts.find((b) => b.id === bankAccountId);
     const partnerName = partner ? partner.name : 'شریک';
     const bankTitle = bank ? bank.title : 'بانک ریالی';
+    const treasuryCode = bank?.type === 'cash' ? '10101' : bank?.type === 'pos' ? '10104' : '10102';
+    const treasuryTitle =
+      bank?.type === 'cash'
+        ? 'صندوق‌ها'
+        : bank?.type === 'pos'
+        ? 'دستگاه‌های کارتخوان (POS)'
+        : 'حساب‌های بانکی ریالی';
     const docDate = date || getCurrentShamsiDate();
 
     let items: VoucherItem[] = [];
 
     if (type === 'deposit') {
-      // شریک پول واریز کرده به شرکت (بانک بدهکار، جاری شرکا بستانکار)
+      // شریک پول واریز کرده به شرکت (بانک/صندوق/POS بدهکار، جاری شرکا بستانکار)
       items = [
         {
           id: `pt-${Date.now()}-1`,
-          accountCode: '10102',
-          accountTitle: 'حساب‌های بانکی ریالی',
+          accountCode: treasuryCode,
+          accountTitle: treasuryTitle,
+          tafsiliId: bankAccountId,
+          tafsiliTitle: bankTitle,
           debit: amount,
           credit: 0,
           description: `واریز به ${bankTitle} توسط شریک: ${partnerName}`,
@@ -5051,6 +5337,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           id: `pt-${Date.now()}-2`,
           accountCode: '40303',
           accountTitle: 'واریز و آورده شرکا (جاری شرکا)',
+          tafsiliId: partnerId,
+          tafsiliTitle: partnerName,
           debit: 0,
           credit: amount,
           description: `${description || `واریز و آورده نقدی شریک (${partnerName})`}`,
@@ -5058,12 +5346,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         },
       ];
     } else {
-      // شریک پول برداشت کرده از شرکت (جاری شرکا بدهکار، بانک بستانکار)
+      // شریک پول برداشت کرده از شرکت (جاری شرکا بدهکار، بانک/صندوق/POS بستانکار)
       items = [
         {
           id: `pt-${Date.now()}-1`,
           accountCode: '40302',
           accountTitle: 'برداشت‌های جاری شرکا',
+          tafsiliId: partnerId,
+          tafsiliTitle: partnerName,
           debit: amount,
           credit: 0,
           description: `${description || `برداشت نقدی از حساب توسط شریک (${partnerName})`}`,
@@ -5071,8 +5361,10 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         },
         {
           id: `pt-${Date.now()}-2`,
-          accountCode: '10102',
-          accountTitle: 'حساب‌های بانکی ریالی',
+          accountCode: treasuryCode,
+          accountTitle: treasuryTitle,
+          tafsiliId: bankAccountId,
+          tafsiliTitle: bankTitle,
           debit: 0,
           credit: amount,
           description: `پرداخت از ${bankTitle} بابت برداشت جاری شریک: ${partnerName}`,
@@ -5087,6 +5379,8 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       description: `سند ${type === 'deposit' ? 'واریز و آورده' : 'برداشت نقدی'} جاری شرکا - ${partnerName}`,
       type: 'manual',
       items,
+      totalDebit: amount,
+      totalCredit: amount,
     });
 
     return voucher;
@@ -5204,6 +5498,9 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     ]);
     setFabricLabels([]);
     setConsumedBarcodes([]);
+    setWarehouseReceipts([]);
+    setWarehouseTransfers([]);
+    persistWarehouseOps([], [], [], true);
     setDispatchOrders([]);
     setPaymentApprovals([]);
     setNotifications([]);
@@ -5563,11 +5860,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const oldLbl = fabricLabels.find((l) => l.id === id);
     if (!oldLbl) return { success: false, message: 'لیبل مورد نظر یافت نشد.' };
 
-    // Single-use sold barcodes are permanently locked and cannot be reverted to in_stock or altered
-    if (oldLbl.status === 'dispatched') {
+    // Single-use sold or written-off barcodes are permanently locked and cannot be reverted to in_stock or altered
+    if (oldLbl.status === 'dispatched' || (oldLbl.status === 'adjusted_out' && lbl.status === 'in_stock')) {
       return {
         success: false,
-        message: `بارکد «${oldLbl.qrCode}» قبلاً فروخته و خارج شده است (یک‌بارمصرف) و قابل ویرایش یا بازگردانی نیست.`,
+        message:
+          oldLbl.status === 'dispatched'
+            ? `بارکد «${oldLbl.qrCode}» قبلاً فروخته و خارج شده است (یک‌بارمصرف) و قابل ویرایش یا بازگردانی نیست.`
+            : `بارکد «${oldLbl.qrCode}» در انبارگردانی کسر شده است و برای بازگردانی باید از عملیات انبارگردانی اقدام کنید.`,
       };
     }
 
@@ -5601,6 +5901,26 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             : p
         )
       );
+      if (oldLbl.receiptId) {
+        setWarehouseReceipts((prev) => {
+          const next = prev.map((rcp) => {
+            if (rcp.id !== oldLbl.receiptId) return rcp;
+            const nextItems = (rcp.items || []).map((it) =>
+              it.labelId === id || normalizeBarcode(it.qrCode) === normalizeBarcode(oldLbl.qrCode)
+                ? {
+                    ...it,
+                    weightKg: Number(lbl.weightKg) || it.weightKg,
+                    grossWeightKg: lbl.grossWeightKg ?? it.grossWeightKg,
+                    tareWeightKg: lbl.tareWeightKg ?? it.tareWeightKg,
+                  }
+                : it
+            );
+            return { ...rcp, items: nextItems };
+          });
+          persistWarehouseOps(next, warehouseTransfers);
+          return next;
+        });
+      }
     }
 
     return { success: true };

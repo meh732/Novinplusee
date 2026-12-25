@@ -1025,6 +1025,7 @@ async function setupAccountingServerCore(app, options = {}) {
           return {
             receipts: Array.isArray(parsed.receipts) ? parsed.receipts : [],
             transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],
+            consumedBarcodes: Array.isArray(parsed.consumedBarcodes) ? parsed.consumedBarcodes : [],
             updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
           };
         }
@@ -1032,7 +1033,7 @@ async function setupAccountingServerCore(app, options = {}) {
     } catch (err) {
       console.error('[WarehouseOps Store] Read warning:', err.message);
     }
-    return { receipts: [], transfers: [], updatedAt: new Date().toISOString() };
+    return { receipts: [], transfers: [], consumedBarcodes: [], updatedAt: new Date().toISOString() };
   };
 
   app.get('/api/warehouse-ops', async (req, res) => {
@@ -1057,9 +1058,22 @@ async function setupAccountingServerCore(app, options = {}) {
     }
     try {
       const body = req.body || {};
+      const existing = readWarehouseOpsStore();
+      const mergedConsumedMap = new Map();
+      if (!body.replaceConsumedBarcodes) {
+        for (const rec of existing.consumedBarcodes) {
+          if (rec && rec.normalizedCode) mergedConsumedMap.set(rec.normalizedCode, rec);
+        }
+      }
+      if (Array.isArray(body.consumedBarcodes)) {
+        for (const rec of body.consumedBarcodes) {
+          if (rec && rec.normalizedCode) mergedConsumedMap.set(rec.normalizedCode, rec);
+        }
+      }
       const nextStore = {
-        receipts: Array.isArray(body.receipts) ? body.receipts : [],
-        transfers: Array.isArray(body.transfers) ? body.transfers : [],
+        receipts: Array.isArray(body.receipts) ? body.receipts : existing.receipts,
+        transfers: Array.isArray(body.transfers) ? body.transfers : existing.transfers,
+        consumedBarcodes: Array.from(mergedConsumedMap.values()),
         updatedAt: new Date().toISOString(),
       };
       const dir = path.dirname(warehouseOpsFilePath);

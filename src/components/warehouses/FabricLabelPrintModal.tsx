@@ -198,7 +198,7 @@ export const FabricLabelPrintModal: React.FC<FabricLabelPrintModalProps> = ({
 <head>
   <meta charset="UTF-8" />
   <title>چاپ لیبل طاقه</title>
-  <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet" />
+  <link rel="stylesheet" href="${typeof window !== 'undefined' ? window.location.origin : ''}/fonts/vazirmatn.css" />
   <style>
     @page { size: ${wMm}mm ${hMm}mm; margin: 0; }
     * { box-sizing: border-box; font-family: 'Vazirmatn', 'Tahoma', sans-serif; }

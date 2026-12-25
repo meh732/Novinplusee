@@ -43,6 +43,8 @@ export const FinancialReportsView: React.FC = () => {
     contacts,
     financialTransactions,
     cheques,
+    warehouseReceipts,
+    dispatchOrders,
     settings,
     runSampleAccountingScenario,
     clearAllDataToZero,
@@ -87,12 +89,31 @@ export const FinancialReportsView: React.FC = () => {
   });
   const productAudits = products.map((p) => {
     const cardex = calculateProductCardex(p, invoices);
+    const openReceiptQty = warehouseReceipts.reduce((sum, rcp) => {
+      if (rcp.status !== 'open' || rcp.entryType === 'opening') return sum;
+      return (
+        sum +
+        (rcp.items || [])
+          .filter((it) => it.productId === p.id)
+          .reduce((s, it) => s + (Number(it.weightKg) || 0), 0)
+      );
+    }, 0);
+    const unInvoicedDispatchQty = dispatchOrders.reduce((sum, ord) => {
+      if (ord.status !== 'warehouse_finalized' || ord.finalInvoiceId) return sum;
+      return (
+        sum +
+        (ord.lines || [])
+          .filter((ln) => ln.productId === p.id)
+          .reduce((s, ln) => s + (Number(ln.actualWeightKg || ln.requestedWeightKg) || 0), 0)
+      );
+    }, 0);
+    const expectedStock = Number((cardex.currentStock + openReceiptQty - unInvoicedDispatchQty).toFixed(3));
     return {
       product: p,
-      cardexStock: cardex.currentStock,
-      isMatched: p.stockQuantity === cardex.currentStock,
-      totalIn: cardex.totalInQty,
-      totalOut: cardex.totalOutQty,
+      cardexStock: expectedStock,
+      isMatched: Math.abs(p.stockQuantity - expectedStock) < 0.005,
+      totalIn: Number((cardex.totalInQty + openReceiptQty).toFixed(3)),
+      totalOut: Number((cardex.totalOutQty + unInvoicedDispatchQty).toFixed(3)),
     };
   });
   const bankAudits = bankAccounts.map((b) => {
@@ -152,6 +173,7 @@ export const FinancialReportsView: React.FC = () => {
             finalDebit: trial.totalFinalDebit,
             finalCredit: trial.totalFinalCredit,
           },
+          useStaticTotals: trialLevelFilter === 'all',
         },
       ]);
     } else if (activeReportTab === 'profit_loss') {
@@ -181,6 +203,7 @@ export const FinancialReportsView: React.FC = () => {
           columns,
           rows,
           totalsRow: { title: 'سود (زیان) خالص دوره مالی', subAmount: '', mainAmount: pnl.netProfit },
+          useStaticTotals: true,
         },
       ]);
     } else if (activeReportTab === 'balance_sheet') {

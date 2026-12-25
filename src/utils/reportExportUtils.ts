@@ -20,6 +20,7 @@ export interface ExcelSheetDefinition {
   columns: ExportColumn[];
   rows: Record<string, string | number | null | undefined>[];
   totalsRow?: Record<string, string | number | null | undefined>;
+  useStaticTotals?: boolean;
   footerNote?: string;
 }
 
@@ -469,12 +470,12 @@ export async function exportStructuredExcel(
           Number.isFinite(raw);
         const isRunningBalCol = col.key === 'runningBalance' || col.key === 'remainingQuantity';
 
-        if (hasData && isMovementLedger && cIdx === runningBalIdx && isNumericTotal) {
+        if (!sheet.useStaticTotals && hasData && isMovementLedger && cIdx === runningBalIdx && isNumericTotal) {
           const inL = colToLetter(inQtyIdx + 1);
           const outL = colToLetter(outQtyIdx + 1);
           cell.value = { formula: `${inL}${totExcelRow}-${outL}${totExcelRow}`, result: raw };
           cell.numFmt = col.format === 'decimal' ? '#,##0.00' : '#,##0';
-        } else if (hasData && isNumericTotal && col.key !== 'idx' && !isRunningBalCol) {
+        } else if (!sheet.useStaticTotals && hasData && isNumericTotal && col.key !== 'idx' && !isRunningBalCol) {
           cell.value = {
             formula: `SUBTOTAL(9,${colLetter}${dataStartRowIdx}:${colLetter}${dataEndRowIdx})`,
             result: raw,
@@ -683,9 +684,7 @@ function buildStyledReportHtml(report: PdfReportDefinition, forCanvas = false): 
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHtml(report.reportTitle)} - ${escapeHtml(report.companyName)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="${typeof window !== 'undefined' ? window.location.origin : ''}/fonts/vazirmatn.css" />
   <style>
     @page {
       size: ${orientation};

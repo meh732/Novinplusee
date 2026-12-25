@@ -1,4 +1,4 @@
-import type { WarehouseReceipt, WarehouseTransfer } from '../types/accounting';
+import type { ConsumedBarcodeRecord, WarehouseReceipt, WarehouseTransfer } from '../types/accounting';
 import { getApiUrl } from './apiConfig';
 import { getAuthHeaders, getInMemoryAuthToken } from './authSessionStore';
 
@@ -7,6 +7,8 @@ const WAREHOUSE_OPS_STORAGE_KEY = 'meh_warehouse_ops_v1';
 export interface WarehouseOpsStore {
   receipts: WarehouseReceipt[];
   transfers: WarehouseTransfer[];
+  consumedBarcodes?: ConsumedBarcodeRecord[];
+  replaceConsumedBarcodes?: boolean;
   updatedAt: string;
 }
 
@@ -19,6 +21,7 @@ export function loadLocalWarehouseOps(): WarehouseOpsStore {
         return {
           receipts: Array.isArray(parsed.receipts) ? parsed.receipts : [],
           transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],
+          consumedBarcodes: Array.isArray(parsed.consumedBarcodes) ? parsed.consumedBarcodes : [],
           updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
         };
       }
@@ -54,6 +57,7 @@ export async function fetchServerWarehouseOps(): Promise<WarehouseOpsStore | nul
       return {
         receipts: Array.isArray(json.data.receipts) ? json.data.receipts : [],
         transfers: Array.isArray(json.data.transfers) ? json.data.transfers : [],
+        consumedBarcodes: Array.isArray(json.data.consumedBarcodes) ? json.data.consumedBarcodes : [],
         updatedAt: typeof json.data.updatedAt === 'string' ? json.data.updatedAt : new Date().toISOString(),
       };
     }

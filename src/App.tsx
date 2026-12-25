@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AccountingProvider, useAccounting } from './context/AccountingContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { testConnection } from './lib/firebase';
 import { Header } from './components/layout/Header';
 import { Sidebar, NavTab, navTabToSectionKey, SIDEBAR_NAV_ORDER } from './components/layout/Sidebar';
 import { StatusBar } from './components/layout/StatusBar';
@@ -1140,10 +1139,6 @@ const AccountingApp: React.FC = () => {
 };
 
 export default function App() {
-  useEffect(() => {
-    testConnection().catch(() => {});
-  }, []);
-
   return (
     <OfflineActivationGate>
       <AuthProvider>

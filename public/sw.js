@@ -1,5 +1,5 @@
 // Service Worker for Persian Accounting PWA + Cartable Notifications
-const CACHE_NAME = 'meh-accounting-v3';
+const CACHE_NAME = 'meh-accounting-v4';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -7,7 +7,18 @@ const ASSETS_TO_CACHE = [
   '/icon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
-  '/apple-touch-icon.png'
+  '/apple-touch-icon.png',
+  '/fonts/vazirmatn.css',
+  '/fonts/vazirmatn-arabic-400-normal.woff2',
+  '/fonts/vazirmatn-arabic-500-normal.woff2',
+  '/fonts/vazirmatn-arabic-600-normal.woff2',
+  '/fonts/vazirmatn-arabic-700-normal.woff2',
+  '/fonts/vazirmatn-arabic-800-normal.woff2',
+  '/fonts/vazirmatn-latin-400-normal.woff2',
+  '/fonts/vazirmatn-latin-500-normal.woff2',
+  '/fonts/vazirmatn-latin-600-normal.woff2',
+  '/fonts/vazirmatn-latin-700-normal.woff2',
+  '/fonts/vazirmatn-latin-800-normal.woff2'
 ];
 
 self.addEventListener('install', (event) => {
