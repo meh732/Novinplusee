@@ -1120,3 +1120,157 @@ export async function exportStructuredPdf(report: PdfReportDefinition): Promise<
     if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
   }
 }
+
+async function rasterizeHtmlInIframe(
+  html: string,
+  targetWidthPx: number,
+  preferredScale: number = 2
+): Promise<HTMLCanvasElement> {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.left = '-12000px';
+  iframe.style.top = '0';
+  iframe.style.width = `${targetWidthPx + 40}px`;
+  iframe.style.height = '1200px';
+  iframe.style.border = '0';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
+  document.body.appendChild(iframe);
+
+  try {
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc) throw new Error('Iframe unavailable');
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    await new Promise<void>((resolve) => {
+      const waitFonts = async () => {
+        try {
+          if (doc.fonts?.load) {
+            await Promise.allSettled([
+              doc.fonts.load('400 11px Vazirmatn'),
+              doc.fonts.load('600 11px Vazirmatn'),
+              doc.fonts.load('700 11px Vazirmatn'),
+              doc.fonts.load('800 14px Vazirmatn'),
+            ]);
+          }
+          if (doc.fonts?.ready) {
+            await doc.fonts.ready;
+          }
+        } catch {
+          // Proceed safely even if font API is restricted
+        }
+        setTimeout(resolve, 260);
+      };
+      void waitFonts();
+    });
+
+    const contentEl = doc.body;
+    const fullHeight = Math.max(contentEl.scrollHeight, 240);
+    iframe.style.height = `${fullHeight + 40}px`;
+
+    const maxDim = Math.max(targetWidthPx, fullHeight);
+    const captureScale =
+      maxDim * preferredScale <= 10000
+        ? preferredScale
+        : maxDim * 2 <= 10000
+        ? 2
+        : maxDim * 1.5 <= 10000
+        ? 1.5
+        : 1;
+
+    return await html2canvas(contentEl, {
+      scale: captureScale,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      width: targetWidthPx,
+      windowWidth: targetWidthPx,
+      height: fullHeight,
+      logging: false,
+    });
+  } finally {
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+  }
+}
+
+function canvasToPdfBase64(canvas: HTMLCanvasElement, landscape: boolean = false): string {
+  const orientation = landscape ? 'landscape' : 'portrait';
+  const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4', compress: true });
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const marginMm = 7;
+  const usableW = pageW - marginMm * 2;
+  const usableH = pageH - marginMm * 2;
+
+  const imgDataW = canvas.width;
+  const imgDataH = canvas.height;
+  const pxPerMm = imgDataW / usableW;
+  const pageSlicePx = Math.floor(usableH * pxPerMm);
+
+  let yOffsetPx = 0;
+  let pageIndex = 0;
+  while (yOffsetPx < imgDataH) {
+    const sliceHeightPx = Math.min(pageSlicePx, imgDataH - yOffsetPx);
+    const pageCanvas = document.createElement('canvas');
+    pageCanvas.width = imgDataW;
+    pageCanvas.height = sliceHeightPx;
+    const ctx = pageCanvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(canvas, 0, yOffsetPx, imgDataW, sliceHeightPx, 0, 0, imgDataW, sliceHeightPx);
+    }
+    const imgData = pageCanvas.toDataURL('image/png');
+    const sliceHeightMm = sliceHeightPx / pxPerMm;
+    if (pageIndex > 0) pdf.addPage();
+    pdf.addImage(imgData, 'PNG', marginMm, marginMm, usableW, sliceHeightMm, undefined, 'FAST');
+    yOffsetPx += sliceHeightPx;
+    pageIndex++;
+  }
+
+  const dataUri = pdf.output('datauristring');
+  const commaIdx = dataUri.indexOf(',');
+  return commaIdx >= 0 ? dataUri.slice(commaIdx + 1) : '';
+}
+
+/**
+ * Renders standalone RTL HTML into a crisp PNG base64 string (without data URL prefix)
+ * using local self-hosted Vazirmatn fonts for Telegram/Bale photo delivery.
+ */
+export async function renderHtmlToPngBase64(html: string, widthPx: number = 820): Promise<string> {
+  const canvas = await rasterizeHtmlInIframe(html, widthPx, 2);
+  let dataUrl = canvas.toDataURL('image/png');
+  // Keep payload comfortably under Telegram/Bale photo limits (~9.5MB raw)
+  if (dataUrl.length > 9_000_000) {
+    dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  }
+  const commaIdx = dataUrl.indexOf(',');
+  return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+}
+
+/**
+ * Renders standalone RTL HTML into a multi-page A4 PDF base64 string (without data URL prefix).
+ */
+export async function renderHtmlToPdfBase64(
+  html: string,
+  landscape: boolean = false,
+  widthPx?: number
+): Promise<string> {
+  const w = widthPx || (landscape ? 1122 : 794);
+  const canvas = await rasterizeHtmlInIframe(html, w, 2);
+  return canvasToPdfBase64(canvas, landscape);
+}
+
+/**
+ * Renders a styled «حسابداری مِه» report directly into a PDF base64 string (without downloading).
+ */
+export async function exportStructuredPdfBase64(report: PdfReportDefinition): Promise<string> {
+  const targetWidthPx = report.landscape ? 1122 : 794;
+  const html = buildStyledReportHtml(report, true);
+  const canvas = await rasterizeHtmlInIframe(html, targetWidthPx, 2);
+  return canvasToPdfBase64(canvas, Boolean(report.landscape));
+}
+

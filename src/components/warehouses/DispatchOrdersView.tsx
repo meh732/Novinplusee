@@ -69,6 +69,7 @@ export const DispatchOrdersView: React.FC = () => {
     finalizeWarehouseDispatch,
     issueFinalInvoiceFromDispatch,
     resendBijakToWarehouseBot,
+    resendFinalizedExitToFactoryBot,
     resendInvoiceToCustomerBot,
   } = useAccounting();
 
@@ -300,8 +301,26 @@ export const DispatchOrdersView: React.FC = () => {
     showNotice(
       okCount > 0 ? 'success' : 'error',
       okCount > 0
-        ? `بیجک بدون فی #${order.dispatchNumber} به ${okCount} گروه انبار ارسال شد.`
+        ? `تصویر دستور خروج بدون فی #${order.dispatchNumber} به ${okCount} گروه انبار ارسال شد.`
         : `ارسال بیجک ناموفق بود: ${res[0]?.message || ''}`
+    );
+  };
+
+  const handleResendFinalizedExit = async (order: DispatchOrder) => {
+    const res = await resendFinalizedExitToFactoryBot(order.id);
+    if (res.length === 0) {
+      showNotice(
+        'error',
+        'ابتدا یک گروه خروج از کارخانه با گزینه «خروج نهایی با بارکد» در بخش تنظیمات ← ربات تعریف کنید.'
+      );
+      return;
+    }
+    const okCount = res.filter((r) => r.success).length;
+    showNotice(
+      okCount > 0 ? 'success' : 'error',
+      okCount > 0
+        ? `تصویر وزن خروجی نهایی با بارکد (بدون فی) #${order.dispatchNumber} به ${okCount} گروه ارسال شد.`
+        : `ارسال خروج نهایی ناموفق بود: ${res[0]?.message || ''}`
     );
   };
 
@@ -1025,6 +1044,22 @@ export const DispatchOrdersView: React.FC = () => {
                       <span>ارسال به گفتگو</span>
                     </button>
 
+                    {(selectedOrder.status === 'warehouse_finalized' || selectedOrder.status === 'invoiced') &&
+                      selectedOrder.scannedRolls.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleResendFinalizedExit(selectedOrder)}
+                          className="px-3 py-1.5 bg-[#ECF5F3] hover:bg-[#DDF0EC] text-[#0B463E] border border-[#C6E2DC] rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
+                        >
+                          <Bot className="w-3.5 h-3.5 text-[#0F5C52]" />
+                          <span>
+                            {selectedOrder.finalizedExitSentToBot
+                              ? 'ارسال مجدد خروج نهایی (بدون فی)'
+                              : 'ارسال خروج نهایی به گروه کارخانه'}
+                          </span>
+                        </button>
+                      )}
+
                     {roleView === 'employer' && isSelectedOrderOpen && (
                       <>
                         <button
@@ -1033,7 +1068,7 @@ export const DispatchOrdersView: React.FC = () => {
                           className="px-3 py-1.5 bg-white hover:bg-[#F2F2EE] text-[#171717] border border-[#E5E5DF] rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
                         >
                           <Bot className="w-3.5 h-3.5 text-[#5C5C57]" />
-                          <span>ارسال به ربات انبار</span>
+                          <span>ارسال دستور خروج به گروه انبار</span>
                         </button>
                         {confirmDeleteOrderId === selectedOrder.id ? (
                           <div className="inline-flex items-center gap-1 bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2 py-1">

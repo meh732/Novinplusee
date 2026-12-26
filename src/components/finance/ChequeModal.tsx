@@ -33,6 +33,7 @@ import {
   getNextChequeBackNumber,
   shamsiToEpochDay,
 } from '../../utils/chequeUtils';
+import { collectArchivedCheques } from '../../utils/sequenceUtils';
 
 interface ChequeModalProps {
   type: 'receive' | 'payment';
@@ -85,8 +86,14 @@ export const ChequeModal: React.FC<ChequeModalProps> = ({
   onClose,
   onSaved,
 }) => {
-  const { contacts, bankAccounts, cheques, settings, addCheque, updateCheque } = useAccounting();
+  const { contacts, bankAccounts, cheques, financialYears, settings, addCheque, updateCheque } =
+    useAccounting();
   const isEditing = Boolean(chequeToEdit);
+  const backNumberOptions = {
+    activeFiscalYear: settings.financialYear,
+    continueAcrossYears: Boolean(settings.numbering?.continueChequeBackNumberAcrossYears),
+    archivedCheques: collectArchivedCheques(financialYears),
+  };
 
   const [chequeType, setChequeType] = useState<'receive' | 'payment'>(
     chequeToEdit?.type || initialType
@@ -104,7 +111,7 @@ export const ChequeModal: React.FC<ChequeModalProps> = ({
     chequeToEdit?.amount ? String(chequeToEdit.amount) : ''
   );
   const [backNumber, setBackNumber] = useState(
-    chequeToEdit?.backNumber || getNextChequeBackNumber(cheques)
+    chequeToEdit?.backNumber || getNextChequeBackNumber(cheques, backNumberOptions)
   );
   const [chequeNumber, setChequeNumber] = useState(chequeToEdit?.chequeNumber || '');
   const [sayadId, setSayadId] = useState(
@@ -237,7 +244,7 @@ export const ChequeModal: React.FC<ChequeModalProps> = ({
 
     const created = addCheque({
       type: chequeType,
-      backNumber: backNumber.trim() || getNextChequeBackNumber(cheques),
+      backNumber: backNumber.trim() || getNextChequeBackNumber(cheques, backNumberOptions),
       chequeNumber: chequeNumber.trim(),
       sayadId: cleanedSayad || undefined,
       sayadNumber: cleanedSayad || undefined,

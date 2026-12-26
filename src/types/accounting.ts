@@ -306,15 +306,27 @@ export interface CompanySettings {
     baleAdminChatIds: string;
     telegramWarehouseChatIds?: string;
     baleWarehouseChatIds?: string;
+    warehouseGroups?: BotGroupChannel[];
     autoSendBijakToWarehouseBot?: boolean;
+    autoSendFinalizedExitToFactoryBot?: boolean;
     autoSendInvoiceToCustomerBot?: boolean;
     autoSendChequeAlertsToBot?: boolean;
     chequeAlertStages?: [number, number, number]; // سه مرحله هشدار سررسید چک (مثلا [7, 3, 0] روز مانده)
+    telegramReportManagerChatIds?: string;
+    baleReportManagerChatIds?: string;
+    interactiveBotEnabled?: boolean;
+    allowCustomerInvoiceLookup?: boolean;
+    requireCustomerMobileVerification?: boolean;
   };
   warehouseWorkflow?: {
     requireReceiptBeforePurchase: boolean; // الزام ثبت رسید انبار قبل از فاکتور خرید
     exemptYarnFromReceipt: boolean; // معافیت کالاهای نخ از نیاز به رسید انبار
     autoPrintLabelOnScale: boolean; // چاپ/پیش‌نمایش آنی لیبل بلافاصله پس از توزین روی باسکول
+    allowSalesWithoutDispatch?: boolean; // امکان فروش پارچه بدون حواله خروج (بیجک)
+  };
+  numbering?: {
+    continueInvoiceNumberAcrossYears?: boolean; // ادامه شماره فاکتورهای فروش و خرید از سال مالی قبل
+    continueChequeBackNumberAcrossYears?: boolean; // ادامه شماره پشت‌نمره چک‌ها از سال مالی قبل
   };
   labelTemplate?: LabelTemplateSettings;
 }
@@ -660,14 +672,27 @@ export interface DispatchOrderLine {
   notes?: string;
 }
 
+export interface BotGroupChannel {
+  id: string;
+  name: string;
+  platform: 'telegram' | 'bale';
+  chatId: string;
+  receiveDispatchOrder: boolean; // دریافت حواله/دستور خروج اولیه (عکس بدون فی)
+  receiveFinalizedExit: boolean; // دریافت وزن خروجی نهایی‌شده با بارکد (عکس بدون فی)
+  enabled: boolean;
+}
+
 export interface ScannedFabricRollSummary {
   labelId: string;
   qrCode: string;
+  referenceCode?: string;
   lineId: string;
   productId: string;
   productTitle: string;
   packageType: FabricPackageType;
   colorName: string;
+  grossWeightKg?: number;
+  tareWeightKg?: number;
   weightKg: number;
   warehouseId: string;
   warehousePath?: string;
@@ -700,6 +725,8 @@ export interface DispatchOrder {
   warehouseFinalizedAt?: string;
   bijakSentToBot?: boolean;
   bijakSentAt?: string;
+  finalizedExitSentToBot?: boolean;
+  finalizedExitSentAt?: string;
   finalInvoiceId?: string;
   finalInvoiceNumber?: number;
   customerBotSent?: boolean;
@@ -796,6 +823,8 @@ export interface AppUserProfile {
   role: AppUserRole;
   isActive: boolean;
   permissions: AppUserPermissions;
+  telegramChatId?: string;
+  baleChatId?: string;
   createdAt: string;
   lastLoginAt?: string;
 }

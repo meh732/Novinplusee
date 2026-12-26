@@ -67,6 +67,7 @@ import { calculateTrialBalance } from '../utils/financialCalculations';
 import {
   dispatchBackupToAllAdmins,
   dispatchBijakToWarehouseBots,
+  dispatchFinalizedExitToFactoryBots,
   dispatchFinalInvoiceToCustomerBots,
   dispatchChequeDueAlertToBots,
   BotSendResult,
@@ -74,8 +75,14 @@ import {
 import {
   evaluateChequeDueAlerts,
   getChequeDueAlertInfo,
+  getNextChequeBackNumber,
   normalizeChequeAlertStages,
 } from '../utils/chequeUtils';
+import {
+  collectArchivedCheques,
+  getNextInvoiceNumber,
+  getNextSequenceNumber,
+} from '../utils/sequenceUtils';
 import {
   generateFabricQrCode,
   generateStructuredFabricCode,
@@ -508,6 +515,7 @@ interface AccountingContextType {
     clerkName?: string
   ) => Promise<{ botResults: BotSendResult[] }>;
   resendBijakToWarehouseBot: (dispatchId: string) => Promise<BotSendResult[]>;
+  resendFinalizedExitToFactoryBot: (dispatchId: string) => Promise<BotSendResult[]>;
   resendInvoiceToCustomerBot: (invoiceId: string) => Promise<BotSendResult[]>;
 
   // Server & Multi-Computer Sync
@@ -2032,8 +2040,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     notes?: string
   ): JournalVoucher | null => {
     const opDate = date || getCurrentShamsiDate();
-    const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-    const nextVoucherNo = maxVoucherNumber + 1;
+    const nextVoucherNo = getNextSequenceNumber(vouchers, {
+      getNumber: (v) => v.voucherNumber,
+      getDate: (v) => v.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
     const voucherId = `vch-stk-${Date.now()}`;
 
     let netValueDiff = 0; // positive = surplus (اضافه انبار), negative = deficit (کسری انبار)
@@ -2174,8 +2186,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const addVoucher = (vchData: Omit<JournalVoucher, 'id' | 'voucherNumber' | 'createdAt'> & { voucherNumber?: number }) => {
-    const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-    const newVoucherNumber = vchData.voucherNumber || maxVoucherNumber + 1;
+    const newVoucherNumber =
+      vchData.voucherNumber ||
+      getNextSequenceNumber(vouchers, {
+        getNumber: (v) => v.voucherNumber,
+        getDate: (v) => v.date,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: false,
+      });
     const totalDebit = (vchData.items || []).reduce((s, it) => s + (Number(it.debit) || 0), 0);
     const totalCredit = (vchData.items || []).reduce((s, it) => s + (Number(it.credit) || 0), 0);
     const newVoucher: JournalVoucher = {
@@ -2245,8 +2263,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         ? 'برگشت از فروش'
         : 'برگشت از خرید';
 
-    const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-    const nextVoucherNo = maxVoucherNumber + 1;
+    const nextVoucherNo = getNextSequenceNumber(vouchers, {
+      getNumber: (v) => v.voucherNumber,
+      getDate: (v) => v.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
 
     if (inv.type === 'sales') {
       // 1. Debit Cash / Bank / Cheque / Credit Customer
@@ -2734,8 +2756,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const addInvoice = (invData: Omit<Invoice, 'id' | 'invoiceNumber' | 'createdAt'> & { invoiceNumber?: number }) => {
-    const maxInvNumber = invoices.length > 0 ? Math.max(...invoices.map((i) => i.invoiceNumber)) : 1000;
-    const newInvoiceNumber = invData.invoiceNumber || maxInvNumber + 1;
+    const newInvoiceNumber =
+      invData.invoiceNumber ||
+      getNextInvoiceNumber(invoices, {
+        type: invData.type,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: Boolean(settings.numbering?.continueInvoiceNumberAcrossYears),
+        financialYears,
+      });
     const newInvoiceId = `inv-${Date.now()}`;
 
     const createdInvoice: Invoice = {
@@ -3181,8 +3209,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const addExpense = (expData: Omit<Expense, 'id' | 'expenseNumber' | 'createdAt'> & { expenseNumber?: number }) => {
-    const maxExpNumber = expenses.length > 0 ? Math.max(...expenses.map((e) => e.expenseNumber)) : 100;
-    const newExpNumber = expData.expenseNumber || maxExpNumber + 1;
+    const newExpNumber =
+      expData.expenseNumber ||
+      getNextSequenceNumber(expenses, {
+        getNumber: (e) => e.expenseNumber,
+        getDate: (e) => e.date,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: false,
+      });
     const expId = `exp-${Date.now()}`;
 
     const createdExpense: Expense = {
@@ -3194,8 +3228,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Auto generate voucher for expense
     if (settings.autoGenerateVouchers) {
-      const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-      const nextVoucherNo = maxVoucherNumber + 1;
+      const nextVoucherNo = getNextSequenceNumber(vouchers, {
+        getNumber: (v) => v.voucherNumber,
+        getDate: (v) => v.date,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: false,
+      });
 
       let creditAccountCode = '10101';
       let creditAccountTitle = 'صندوق‌ها';
@@ -3486,11 +3524,11 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const autoBackNumber = (() => {
       const existing = chqData.backNumber?.trim();
       if (existing) return existing;
-      const maxBack = cheques.reduce((m, c) => {
-        const n = parseInt(String(c.backNumber || '').replace(/[^0-9]/g, ''), 10);
-        return Number.isFinite(n) && n > m ? n : m;
-      }, 1000);
-      return String(maxBack + 1);
+      return getNextChequeBackNumber(cheques, {
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: Boolean(settings.numbering?.continueChequeBackNumberAcrossYears),
+        archivedCheques: collectArchivedCheques(financialYears),
+      });
     })();
 
     const createdCheque: ChequeRecord = {
@@ -3504,8 +3542,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Auto generate voucher for cheque if enabled
     if (settings.autoGenerateVouchers) {
-      const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-      const nextVoucherNo = maxVoucherNumber + 1;
+      const nextVoucherNo = getNextSequenceNumber(vouchers, {
+        getNumber: (v) => v.voucherNumber,
+        getDate: (v) => v.date,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: false,
+      });
 
       if (createdCheque.type === 'receive') {
         // دریافت چک: بدهکار اسناد دریافتنی (10201) / بستانکار سرفصل دقیق طرف‌حساب
@@ -3662,8 +3704,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const gregDate = new Date().toISOString().split('T')[0];
     const nowBase = Date.now();
 
-    let nextVoucherNo =
-      vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) + 1 : 101;
+    let nextVoucherNo = getNextSequenceNumber(vouchers, {
+      getNumber: (v) => v.voucherNumber,
+      getDate: (v) => v.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
 
     const newVouchers: JournalVoucher[] = [];
     const voucherIdsToRemove = new Set<string>();
@@ -4483,8 +4529,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const addFinancialTransaction = (
     txData: Omit<FinancialTransaction, 'id' | 'transactionNumber' | 'createdAt'> & { transactionNumber?: number }
   ): FinancialTransaction => {
-    const maxTxNumber = financialTransactions.length > 0 ? Math.max(...financialTransactions.map((t) => t.transactionNumber)) : 1000;
-    const newTxNumber = txData.transactionNumber || maxTxNumber + 1;
+    const newTxNumber =
+      txData.transactionNumber ||
+      getNextSequenceNumber(financialTransactions, {
+        getNumber: (t) => t.transactionNumber,
+        getDate: (t) => t.date,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: false,
+      });
     const txId = `ftx-${Date.now()}`;
 
     const createdTx: FinancialTransaction = {
@@ -4496,8 +4548,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Auto generate voucher for ready financial transaction
     if (settings.autoGenerateVouchers) {
-      const maxVoucherNumber = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-      const nextVoucherNo = maxVoucherNumber + 1;
+      const nextVoucherNo = getNextSequenceNumber(vouchers, {
+        getNumber: (v) => v.voucherNumber,
+        getDate: (v) => v.date,
+        activeFiscalYear: settings.financialYear,
+        continueAcrossYears: false,
+      });
 
       if (createdTx.type === 'receipt') {
         // دریافت وجه: بدهکار صندوق/بانک مقصد | بستانکار طرف‌حساب (تفکیک مشتری ۱۰۳۰۱ / تامین‌کننده ۳۰۱۰۱)
@@ -4680,9 +4736,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     trackingNumber?: string;
     requestedBy?: string;
   }): PaymentApprovalRequest => {
-    const maxNum =
-      paymentApprovals.length > 0 ? Math.max(...paymentApprovals.map((p) => p.requestNumber || 200)) : 200;
-    const requestNumber = maxNum + 1;
+    const requestNumber = getNextSequenceNumber(paymentApprovals, {
+      getNumber: (p) => p.requestNumber,
+      getDate: (p) => p.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
     const reqId = `payreq-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
     const nowTime = new Date().toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
 
@@ -5954,10 +6013,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     notes?: string;
     operatorName?: string;
   }): WarehouseReceipt => {
-    const maxNum =
-      warehouseReceipts.length > 0
-        ? Math.max(...warehouseReceipts.map((r) => r.receiptNumber || 1000))
-        : 1000;
+    const nextReceiptNumber = getNextSequenceNumber(warehouseReceipts, {
+      getNumber: (r) => r.receiptNumber,
+      getDate: (r) => r.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
     const whId = input.warehouseId || warehouses[0]?.id || 'wh-main';
     const whPath = getWarehouseFullPath(whId, warehouses) || 'انبار مرکزی';
     const supplier = input.supplierId ? contacts.find((c) => c.id === input.supplierId) : undefined;
@@ -5965,7 +6026,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     const receipt: WarehouseReceipt = {
       id: `rcp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      receiptNumber: maxNum + 1,
+      receiptNumber: nextReceiptNumber,
       date: input.date || nowShamsi,
       warehouseId: whId,
       warehousePath: whPath,
@@ -6271,11 +6332,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const fromPath = getWarehouseFullPath(input.fromWarehouseId, warehouses) || 'انبار مبدا';
     const toPath = getWarehouseFullPath(input.toWarehouseId, warehouses) || 'انبار مقصد';
     const transferDate = input.date || getCurrentShamsiDate();
-    const maxNum =
-      warehouseTransfers.length > 0
-        ? Math.max(...warehouseTransfers.map((t) => t.transferNumber || 3000))
-        : 3000;
-    const transferNumber = maxNum + 1;
+    const transferNumber = getNextSequenceNumber(warehouseTransfers, {
+      getNumber: (t) => t.transferNumber,
+      getDate: (t) => t.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
     const transferId = `trf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const transferItems: WarehouseTransferItem[] = [];
@@ -6474,9 +6536,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
 
       let nextTransferNum =
-        warehouseTransfers.length > 0
-          ? Math.max(...warehouseTransfers.map((t) => t.transferNumber || 3000))
-          : 3000;
+        getNextSequenceNumber(warehouseTransfers, {
+          getNumber: (t) => t.transferNumber,
+          getDate: (t) => t.date,
+          activeFiscalYear: settings.financialYear,
+          continueAcrossYears: false,
+        }) - 1;
 
       bySourceWh.forEach((groupLabels, srcWhId) => {
         nextTransferNum += 1;
@@ -6753,8 +6818,12 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     sendToWarehouseBot?: boolean;
   }): Promise<{ order: DispatchOrder; botResults: BotSendResult[] }> => {
     const contact = contacts.find((c) => c.id === input.contactId);
-    const maxDispatchNum = dispatchOrders.length > 0 ? Math.max(...dispatchOrders.map((d) => d.dispatchNumber)) : 500;
-    const nextNumber = maxDispatchNum + 1;
+    const nextNumber = getNextSequenceNumber(dispatchOrders, {
+      getNumber: (d) => d.dispatchNumber,
+      getDate: (d) => d.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
     const orderId = `dsp-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
 
     const builtLines: DispatchOrderLine[] = input.lines.map((ln, idx) => {
@@ -6796,18 +6865,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     if (shouldSendBot && settings.botBackup) {
       botResults = await dispatchBijakToWarehouseBots(
-        {
-          enabled: settings.botBackup.enabled,
-          intervalHours: settings.botBackup.intervalHours || 6,
-          telegramEnabled: settings.botBackup.telegramEnabled,
-          telegramBotToken: settings.botBackup.telegramBotToken,
-          telegramAdminChatIds: settings.botBackup.telegramAdminChatIds,
-          baleEnabled: settings.botBackup.baleEnabled,
-          baleBotToken: settings.botBackup.baleBotToken,
-          baleAdminChatIds: settings.botBackup.baleAdminChatIds,
-          telegramWarehouseChatIds: settings.botBackup.telegramWarehouseChatIds,
-          baleWarehouseChatIds: settings.botBackup.baleWarehouseChatIds,
-        },
+        settings.botBackup,
         newOrder,
         settings.companyName || 'حسابداری مِه'
       );
@@ -6923,11 +6981,14 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const scannedSummary: ScannedFabricRollSummary = {
       labelId: label.id,
       qrCode: label.qrCode,
+      referenceCode: label.referenceCode,
       lineId: chosenLine.id,
       productId: label.productId,
       productTitle: label.productTitle,
       packageType: label.packageType,
       colorName: label.colorName,
+      grossWeightKg: label.grossWeightKg,
+      tareWeightKg: label.tareWeightKg,
       weightKg: Number(label.weightKg) || 0,
       warehouseId: label.warehouseId,
       warehousePath: whPath,
@@ -7114,16 +7175,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     if (shouldSendCustomerBot && settings.botBackup && contact) {
       botResults = await dispatchFinalInvoiceToCustomerBots(
-        {
-          enabled: settings.botBackup.enabled,
-          intervalHours: settings.botBackup.intervalHours || 6,
-          telegramEnabled: settings.botBackup.telegramEnabled,
-          telegramBotToken: settings.botBackup.telegramBotToken,
-          telegramAdminChatIds: settings.botBackup.telegramAdminChatIds,
-          baleEnabled: settings.botBackup.baleEnabled,
-          baleBotToken: settings.botBackup.baleBotToken,
-          baleAdminChatIds: settings.botBackup.baleAdminChatIds,
-        },
+        settings.botBackup,
         createdInvoice,
         contact,
         settings
@@ -7244,6 +7296,32 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       targetTab: 'warehouses',
       targetEntityId: order.id,
     });
+
+    // 3.5 Auto-dispatch finalized barcode exit PNG (STRICTLY NO PRICE) to factory exit groups
+    let factoryExitBotResults: BotSendResult[] = [];
+    const shouldSendFactoryExit = Boolean(
+      settings.botBackup && settings.botBackup.autoSendFinalizedExitToFactoryBot !== false
+    );
+    if (shouldSendFactoryExit && settings.botBackup) {
+      factoryExitBotResults = await dispatchFinalizedExitToFactoryBots(
+        settings.botBackup,
+        finalizedOrder,
+        settings.companyName || 'حسابداری مِه'
+      );
+      if (factoryExitBotResults.some((r) => r.success)) {
+        const sentAt = new Date().toLocaleTimeString('fa-IR');
+        finalizedOrder.finalizedExitSentToBot = true;
+        finalizedOrder.finalizedExitSentAt = sentAt;
+        setDispatchOrders((prev) =>
+          prev.map((d) =>
+            d.id === dispatchId
+              ? { ...d, finalizedExitSentToBot: true, finalizedExitSentAt: sentAt }
+              : d
+          )
+        );
+      }
+      void refreshServerDiagnostics();
+    }
 
     // 4. Auto-issue sales invoice ONLY when ALL dispatch rows & products match scanned rolls exactly
     const lineIds = new Set(order.lines.map((ln) => ln.id));
@@ -7434,16 +7512,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const shouldSendCustomerBot = Boolean(settings.botBackup?.autoSendInvoiceToCustomerBot ?? true);
     if (shouldSendCustomerBot && settings.botBackup && contact) {
       botResults = await dispatchFinalInvoiceToCustomerBots(
-        {
-          enabled: settings.botBackup.enabled,
-          intervalHours: settings.botBackup.intervalHours || 6,
-          telegramEnabled: settings.botBackup.telegramEnabled,
-          telegramBotToken: settings.botBackup.telegramBotToken,
-          telegramAdminChatIds: settings.botBackup.telegramAdminChatIds,
-          baleEnabled: settings.botBackup.baleEnabled,
-          baleBotToken: settings.botBackup.baleBotToken,
-          baleAdminChatIds: settings.botBackup.baleAdminChatIds,
-        },
+        settings.botBackup,
         invoice,
         contact,
         settings
@@ -7471,18 +7540,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const order = dispatchOrders.find((d) => d.id === dispatchId);
     if (!order || !settings.botBackup) return [];
     const results = await dispatchBijakToWarehouseBots(
-      {
-        enabled: settings.botBackup.enabled,
-        intervalHours: settings.botBackup.intervalHours || 6,
-        telegramEnabled: settings.botBackup.telegramEnabled,
-        telegramBotToken: settings.botBackup.telegramBotToken,
-        telegramAdminChatIds: settings.botBackup.telegramAdminChatIds,
-        baleEnabled: settings.botBackup.baleEnabled,
-        baleBotToken: settings.botBackup.baleBotToken,
-        baleAdminChatIds: settings.botBackup.baleAdminChatIds,
-        telegramWarehouseChatIds: settings.botBackup.telegramWarehouseChatIds,
-        baleWarehouseChatIds: settings.botBackup.baleWarehouseChatIds,
-      },
+      settings.botBackup,
       order,
       settings.companyName || 'حسابداری مِه'
     );
@@ -7499,21 +7557,37 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return results;
   };
 
+  const resendFinalizedExitToFactoryBot = async (dispatchId: string): Promise<BotSendResult[]> => {
+    const order = dispatchOrders.find((d) => d.id === dispatchId);
+    if (!order || !settings.botBackup || order.scannedRolls.length === 0) return [];
+    const results = await dispatchFinalizedExitToFactoryBots(
+      settings.botBackup,
+      order,
+      settings.companyName || 'حسابداری مِه'
+    );
+    if (results.some((r) => r.success)) {
+      setDispatchOrders((prev) =>
+        prev.map((d) =>
+          d.id === dispatchId
+            ? {
+                ...d,
+                finalizedExitSentToBot: true,
+                finalizedExitSentAt: new Date().toLocaleTimeString('fa-IR'),
+              }
+            : d
+        )
+      );
+    }
+    void refreshServerDiagnostics();
+    return results;
+  };
+
   const resendInvoiceToCustomerBot = async (invoiceId: string): Promise<BotSendResult[]> => {
     const inv = invoices.find((i) => i.id === invoiceId);
     if (!inv || !settings.botBackup) return [];
     const contact = contacts.find((c) => c.id === inv.contactId);
     const results = await dispatchFinalInvoiceToCustomerBots(
-      {
-        enabled: settings.botBackup.enabled,
-        intervalHours: settings.botBackup.intervalHours || 6,
-        telegramEnabled: settings.botBackup.telegramEnabled,
-        telegramBotToken: settings.botBackup.telegramBotToken,
-        telegramAdminChatIds: settings.botBackup.telegramAdminChatIds,
-        baleEnabled: settings.botBackup.baleEnabled,
-        baleBotToken: settings.botBackup.baleBotToken,
-        baleAdminChatIds: settings.botBackup.baleAdminChatIds,
-      },
+      settings.botBackup,
       inv,
       contact,
       settings
@@ -7654,6 +7728,7 @@ export const AccountingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         issueFinalInvoiceFromDispatch,
         completeDispatchWithInvoice,
         resendBijakToWarehouseBot,
+        resendFinalizedExitToFactoryBot,
         resendInvoiceToCustomerBot,
       }}
     >

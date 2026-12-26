@@ -9,6 +9,7 @@ import {
   numberToWordsPersian,
 } from '../../utils/dateUtils';
 import { X, Plus, Trash2, FileSpreadsheet, CheckCircle2, AlertCircle } from 'lucide-react';
+import { getNextSequenceNumber } from '../../utils/sequenceUtils';
 import { SearchableAccountSelect } from '../common/SearchableAccountSelect';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
 
@@ -22,8 +23,12 @@ export const VoucherModal: React.FC<VoucherModalProps> = ({ voucherToEdit, onClo
 
   const [voucherNumber, setVoucherNumber] = useState<number>(() => {
     if (voucherToEdit) return voucherToEdit.voucherNumber;
-    const max = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) : 100;
-    return max + 1;
+    return getNextSequenceNumber(vouchers, {
+      getNumber: (v) => v.voucherNumber,
+      getDate: (v) => v.date,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: false,
+    });
   });
   const [date, setDate] = useState<string>(voucherToEdit?.date || getCurrentShamsiDate());
   const [description, setDescription] = useState<string>(voucherToEdit?.description || '');

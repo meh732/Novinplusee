@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { WarehouseTreeManager } from './WarehouseTreeManager';
 import { FabricLabelsManager } from './FabricLabelsManager';
@@ -17,13 +17,34 @@ import {
   ArrowLeftRight,
 } from 'lucide-react';
 
-export const WarehousesAndDispatchHub: React.FC = () => {
+export type WarehouseHubTab =
+  | 'receipts'
+  | 'transfers'
+  | 'dispatch'
+  | 'stocktaking'
+  | 'labels'
+  | 'warehouses'
+  | 'reports';
+
+interface WarehousesAndDispatchHubProps {
+  initialTab?: WarehouseHubTab;
+  initialTabNonce?: number;
+}
+
+export const WarehousesAndDispatchHub: React.FC<WarehousesAndDispatchHubProps> = ({
+  initialTab,
+  initialTabNonce,
+}) => {
   const { warehouses, fabricLabels, dispatchOrders, warehouseReceipts, warehouseTransfers } =
     useAccounting();
-  const [activeTab, setActiveTab] = useState<
-    'receipts' | 'transfers' | 'dispatch' | 'stocktaking' | 'labels' | 'warehouses' | 'reports'
-  >('receipts');
+  const [activeTab, setActiveTab] = useState<WarehouseHubTab>(initialTab || 'receipts');
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, initialTabNonce]);
 
   const openReceiptsCount = warehouseReceipts.filter((r) => r.status === 'open').length;
   const openDispatchCount = dispatchOrders.filter(

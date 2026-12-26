@@ -637,7 +637,7 @@ export function executeYearEndClosing(
   }
 
   const nowIsoDate = new Date().toISOString().split('T')[0];
-  let nextVoucherNo = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) + 1 : 101;
+  let nextVoucherNo = vouchers.length > 0 ? Math.max(...vouchers.map((v) => v.voucherNumber)) + 1 : 1;
   const closedVouchers: JournalVoucher[] = [...vouchers];
 
   // Helper to resolve account title

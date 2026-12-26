@@ -54,6 +54,8 @@ interface AuthContextValue {
     role: AppUserRole;
     permissions: AppUserPermissions;
     isActive: boolean;
+    telegramChatId?: string;
+    baleChatId?: string;
   }) => Promise<{ ok: boolean; user?: AppUserProfile; error?: string }>;
   updateUser: (
     id: string,
@@ -63,6 +65,8 @@ interface AuthContextValue {
       role?: AppUserRole;
       permissions?: AppUserPermissions;
       isActive?: boolean;
+      telegramChatId?: string;
+      baleChatId?: string;
     }
   ) => Promise<{ ok: boolean; user?: AppUserProfile; error?: string }>;
   deleteUser: (id: string) => Promise<{ ok: boolean; error?: string }>;
@@ -270,6 +274,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       role: AppUserRole;
       permissions: AppUserPermissions;
       isActive: boolean;
+      telegramChatId?: string;
+      baleChatId?: string;
     }) => {
       try {
         const res = await fetch(getApiUrl('/api/users'), {
@@ -299,6 +305,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role?: AppUserRole;
         permissions?: AppUserPermissions;
         isActive?: boolean;
+        telegramChatId?: string;
+        baleChatId?: string;
       }
     ) => {
       try {

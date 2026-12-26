@@ -57,11 +57,36 @@ export function formatSayadId(raw: string | undefined | null): string {
 }
 
 /**
- * Compute next sequential back-number (پشت‌نمره) for a new cheque
+ * Compute next sequential back-number (پشت‌نمره) for a new cheque.
+ * - Starts from 1 by standard.
+ * - Resets to 1 in each new fiscal year unless `continueAcrossYears` is true.
  */
-export function getNextChequeBackNumber(cheques: ChequeRecord[]): string {
-  let maxNum = 1000;
-  for (const ch of cheques) {
+export function getNextChequeBackNumber(
+  cheques: ChequeRecord[],
+  options?: {
+    activeFiscalYear?: string | null;
+    continueAcrossYears?: boolean;
+    archivedCheques?: ChequeRecord[];
+  }
+): string {
+  const activeYear = options?.activeFiscalYear
+    ? normalizeDigitsToEn(options.activeFiscalYear).match(/(\d{4})/)?.[1] || ''
+    : '';
+  const continueAcrossYears = options?.continueAcrossYears ?? false;
+  const pool: ChequeRecord[] =
+    continueAcrossYears && options?.archivedCheques?.length
+      ? [...cheques, ...options.archivedCheques]
+      : cheques;
+
+  let maxNum = 0;
+  for (const ch of pool) {
+    if (!continueAcrossYears && activeYear) {
+      const chDate = ch.issueDate || ch.createdAt || '';
+      const chYear = normalizeDigitsToEn(chDate).match(/(\d{4})/)?.[1] || '';
+      if (chYear && chYear !== activeYear) {
+        continue;
+      }
+    }
     const clean = normalizeDigitsToEn(ch.backNumber || '').replace(/\D/g, '');
     const parsed = parseInt(clean, 10);
     if (!isNaN(parsed) && parsed > maxNum) {

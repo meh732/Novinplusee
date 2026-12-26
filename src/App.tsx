@@ -11,7 +11,7 @@ import { ChartOfAccountsView } from './components/accounts/ChartOfAccountsView';
 import { ContactsView } from './components/contacts/ContactsView';
 import { BankAndCashView } from './components/bank/BankAndCashView';
 import { ProductsInventoryView } from './components/products/ProductsInventoryView';
-import { WarehousesAndDispatchHub } from './components/warehouses/WarehousesAndDispatchHub';
+import { WarehousesAndDispatchHub, WarehouseHubTab } from './components/warehouses/WarehousesAndDispatchHub';
 import { ExpensesView } from './components/expenses/ExpensesView';
 import { FinancialOperationsView } from './components/finance/FinancialOperationsView';
 import { ChequeWorkbenchView } from './components/finance/ChequeWorkbenchView';
@@ -65,6 +65,7 @@ import {
   X,
   MessageSquare,
   Layers,
+  ClipboardList,
 } from 'lucide-react';
 
 const VALID_TABS: NavTab[] = [
@@ -150,6 +151,8 @@ const AccountingApp: React.FC = () => {
     return 'dashboard';
   });
   const [, setSearchQuery] = useState('');
+  const [warehouseInitialTab, setWarehouseInitialTab] = useState<WarehouseHubTab>('receipts');
+  const [warehouseTabNonce, setWarehouseTabNonce] = useState(0);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isMobileQuickSheetOpen, setIsMobileQuickSheetOpen] = useState(false);
   const [mobileNavSlots, setMobileNavSlots] = useState<[NavTab, NavTab, NavTab]>(loadSavedMobileSlots);
@@ -712,7 +715,12 @@ const AccountingApp: React.FC = () => {
             {activeTab === 'contacts' && <ContactsView />}
             {activeTab === 'banks' && <BankAndCashView />}
             {activeTab === 'products' && <ProductsInventoryView />}
-            {activeTab === 'warehouses' && <WarehousesAndDispatchHub />}
+            {activeTab === 'warehouses' && (
+              <WarehousesAndDispatchHub
+                initialTab={warehouseInitialTab}
+                initialTabNonce={warehouseTabNonce}
+              />
+            )}
             {activeTab === 'expenses' && <ExpensesView />}
             {activeTab === 'reports' && <FinancialReportsView />}
             {activeTab === 'weaving' && <WeavingManagementView />}
@@ -744,6 +752,25 @@ const AccountingApp: React.FC = () => {
             </div>
 
             <div className="divide-y divide-[#EFEFEA] border border-[#E5E5DF] rounded-2xl overflow-hidden text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileQuickSheetOpen(false);
+                  setWarehouseInitialTab('dispatch');
+                  setWarehouseTabNonce((n) => n + 1);
+                  navigateToTab('warehouses');
+                }}
+                className="w-full px-4 py-3 bg-[#ECF5F3]/65 hover:bg-[#ECF5F3] flex items-center gap-3 text-right transition"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#0F5C52] text-white flex items-center justify-center shrink-0">
+                  <ClipboardList className="w-4 h-4" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold text-[#0F5C52]">ثبت حواله خروج (بیجک فروش)</div>
+                  <div className="text-[11px] text-[#5C5C57]">اولویت فروش — صدور بیجک و ارسال به انبار</div>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {

@@ -23,6 +23,7 @@ import {
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { getCurrentShamsiDate, toPersianDigits } from '../../utils/dateUtils';
+import { getNextSequenceNumber } from '../../utils/sequenceUtils';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
   WeaverProfile,
@@ -338,7 +339,12 @@ export const WeavingManagementView: React.FC = () => {
 
       const nextReceiptNo = editingTx
         ? editingTx.receiptNumber
-        : store.transactions.reduce((max, t) => Math.max(max, t.receiptNumber || 0), 1000) + 1;
+        : getNextSequenceNumber(store.transactions, {
+            getNumber: (t) => t.receiptNumber,
+            getDate: (t) => t.date,
+            activeFiscalYear: settings.financialYear,
+            continueAcrossYears: false,
+          });
 
       const record: WeavingTransaction = {
         id: editingTx?.id || `wtx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -381,7 +387,12 @@ export const WeavingManagementView: React.FC = () => {
     const { wasteWeightKg, consumedYarnKg } = calculateFabricYarnConsumption(fWeight, wPct);
     const nextReceiptNo = editingTx
       ? editingTx.receiptNumber
-      : store.transactions.reduce((max, t) => Math.max(max, t.receiptNumber || 0), 1000) + 1;
+      : getNextSequenceNumber(store.transactions, {
+          getNumber: (t) => t.receiptNumber,
+          getDate: (t) => t.date,
+          activeFiscalYear: settings.financialYear,
+          continueAcrossYears: false,
+        });
 
     const record: WeavingTransaction = {
       id: editingTx?.id || `wtx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,

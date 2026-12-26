@@ -226,16 +226,20 @@ export const DebtorsCreditorsReport: React.FC = () => {
 
   const handleSendToBots = async () => {
     const botCfg = settings.botBackup;
-    const isConfigured = Boolean(
-      botCfg &&
-        ((botCfg.telegramEnabled && botCfg.telegramBotToken?.trim() && botCfg.telegramAdminChatIds?.trim()) ||
-          (botCfg.baleEnabled && botCfg.baleBotToken?.trim() && botCfg.baleAdminChatIds?.trim()))
+    const hasTgTargets = Boolean(
+      botCfg?.telegramEnabled &&
+        (botCfg.telegramAdminChatIds?.trim() || botCfg.telegramReportManagerChatIds?.trim())
     );
+    const hasBaleTargets = Boolean(
+      botCfg?.baleEnabled &&
+        (botCfg.baleAdminChatIds?.trim() || botCfg.baleReportManagerChatIds?.trim())
+    );
+    const isConfigured = Boolean(botCfg && (hasTgTargets || hasBaleTargets));
 
     if (!isConfigured) {
       setBotFeedback({
         type: 'error',
-        text: 'ربات تلگرام یا بله هنوز در بخش تنظیمات پیکربندی نشده است.',
+        text: 'ربات تلگرام یا بله و شناسه مدیران مجاز هنوز در بخش تنظیمات پیکربندی نشده است.',
       });
       return;
     }
@@ -264,12 +268,12 @@ export const DebtorsCreditorsReport: React.FC = () => {
       if (okCount > 0) {
         setBotFeedback({
           type: 'success',
-          text: `${modeTitle} با موفقیت به ${toPersianDigits(okCount)} مقصد در ربات تلگرام/بله ارسال شد.`,
+          text: `فایل PDF «${modeTitle}» با موفقیت به ${toPersianDigits(okCount)} مدیر مجاز در ربات ارسال شد.`,
         });
       } else {
         setBotFeedback({
           type: 'error',
-          text: 'ارسال به ربات ناموفق بود. توکن ربات و شناسه چت مدیر را در تنظیمات بررسی کنید.',
+          text: 'ارسال PDF به ربات ناموفق بود. توکن ربات و شناسه چت مدیران را در تنظیمات بررسی کنید.',
         });
       }
     } finally {

@@ -174,6 +174,8 @@ export const UsersAndAuditView: React.FC = () => {
   const [formRole, setFormRole] = useState<AppUserRole>('accountant');
   const [formIsActive, setFormIsActive] = useState(true);
   const [formPerms, setFormPerms] = useState<AppUserPermissions>(() => getPresetPermissions('accountant'));
+  const [formTelegramChatId, setFormTelegramChatId] = useState('');
+  const [formBaleChatId, setFormBaleChatId] = useState('');
   const [showFormPwd, setShowFormPwd] = useState(false);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
 
@@ -261,6 +263,8 @@ export const UsersAndAuditView: React.FC = () => {
     setFormRole('accountant');
     setFormIsActive(true);
     setFormPerms(getPresetPermissions('accountant'));
+    setFormTelegramChatId('');
+    setFormBaleChatId('');
     setIsUserModalOpen(true);
   };
 
@@ -272,6 +276,8 @@ export const UsersAndAuditView: React.FC = () => {
     setFormRole(u.role);
     setFormIsActive(u.isActive);
     setFormPerms({ ...u.permissions, sections: [...u.permissions.sections] });
+    setFormTelegramChatId(u.telegramChatId || '');
+    setFormBaleChatId(u.baleChatId || '');
     setIsUserModalOpen(true);
   };
 
@@ -314,6 +320,8 @@ export const UsersAndAuditView: React.FC = () => {
         role: formRole,
         permissions: formPerms,
         isActive: formIsActive,
+        telegramChatId: formTelegramChatId.trim(),
+        baleChatId: formBaleChatId.trim(),
       });
       setLoading(false);
       if (res.ok) {
@@ -331,6 +339,8 @@ export const UsersAndAuditView: React.FC = () => {
         role: formRole,
         permissions: formPerms,
         isActive: formIsActive,
+        telegramChatId: formTelegramChatId.trim() || undefined,
+        baleChatId: formBaleChatId.trim() || undefined,
       });
       setLoading(false);
       if (res.ok) {
@@ -1025,6 +1035,38 @@ export const UsersAndAuditView: React.FC = () => {
                       </label>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Bot Chat ID Binding for RBAC Bot Menu */}
+              <div className="p-3.5 bg-[#F4F9F8] border border-[#C6E2DC] rounded-xl space-y-2.5">
+                <div className="font-bold text-[#0B463E] text-xs">اتصال ربات تلگرام و بله (نمایش منوی دقیق بر اساس دسترسی کاربر)</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-[#171717] mb-1 text-[11px]">شناسه عددی تلگرام کاربر</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={formTelegramChatId}
+                      onChange={(e) => setFormTelegramChatId(e.target.value)}
+                      placeholder="مثال: 123456789"
+                      className="w-full px-3 py-2 bg-white border border-[#C6E2DC] rounded-lg font-mono text-left text-xs outline-none focus:border-[#0F5C52]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#171717] mb-1 text-[11px]">شناسه عددی بله کاربر</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={formBaleChatId}
+                      onChange={(e) => setFormBaleChatId(e.target.value)}
+                      placeholder="مثال: 987654321"
+                      className="w-full px-3 py-2 bg-white border border-[#C6E2DC] rounded-lg font-mono text-left text-xs outline-none focus:border-[#0F5C52]"
+                    />
+                  </div>
+                </div>
+                <div className="text-[10.5px] text-[#0F5C52]">
+                  پس از ثبت شناسه، منوی ربات برای این کاربر دقیقاً مطابق نقش و مجوزهای بالا تنظیم می‌شود.
                 </div>
               </div>
 

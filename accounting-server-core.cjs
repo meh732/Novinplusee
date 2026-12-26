@@ -632,7 +632,7 @@ async function setupAccountingServerCore(app, options = {}) {
     }
   }
 
-  // Start server-side PostgreSQL bot backup scheduler unless explicitly disabled (e.g. unit tests)
+  // Start server-side PostgreSQL bot backup scheduler & interactive RBAC bot listener unless explicitly disabled (e.g. unit tests)
   if (options.enableBotScheduler !== false) {
     pgEngine.startBotBackupScheduler((updated) => {
       if (updated && updated.data) {
@@ -642,6 +642,7 @@ async function setupAccountingServerCore(app, options = {}) {
         });
       }
     });
+    pgEngine.startInteractiveBotListener();
   }
 
   // 1. Health check & Server Info
@@ -1181,8 +1182,11 @@ async function setupAccountingServerCore(app, options = {}) {
         chatId,
         caption,
         documentContent,
+        documentBase64,
+        imageBase64,
         fileName,
         mimeType,
+        replyMarkup,
         triggerSource,
       } = req.body || {};
 
@@ -1201,8 +1205,11 @@ async function setupAccountingServerCore(app, options = {}) {
         chatId,
         caption,
         documentContent,
+        documentBase64,
+        imageBase64,
         fileName,
-        mimeType: mimeType || 'text/html',
+        mimeType: mimeType || (imageBase64 ? 'image/png' : documentBase64 ? 'application/pdf' : 'text/html'),
+        replyMarkup,
         triggerSource: triggerSource || 'dispatch_workflow',
       });
 
@@ -1217,6 +1224,31 @@ async function setupAccountingServerCore(app, options = {}) {
         ok: false,
         description: err?.message || 'خطا در ارسال پیام/فایل به ربات پیام‌رسان',
       });
+    }
+  });
+
+  // 6.7 Cache crisp browser-rendered PDFs on server for instant bot replies
+  app.post('/api/bot-report-cache', async (req, res) => {
+    const user = await requireAuthenticatedUser(req, res);
+    if (!user) return;
+    const allowed =
+      user.role === 'admin' ||
+      user.permissions?.canExportReports ||
+      user.permissions?.canCreate;
+    if (!allowed) {
+      res.status(403).json({ ok: false, error: 'مجوز بروزرسانی حافظه موقت گزارش‌های ربات را ندارید.' });
+      return;
+    }
+    try {
+      const { cacheKey, fileName, pdfBase64 } = req.body || {};
+      const ok = pgEngine.cacheBotPdf({ cacheKey, fileName, pdfBase64 });
+      if (!ok) {
+        res.status(400).json({ ok: false, error: 'داده PDF یا کلید گزارش نامعتبر است.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err?.message || 'خطا در ذخیره موقت PDF' });
     }
   });
 

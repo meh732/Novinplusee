@@ -28,6 +28,7 @@ import {
   isYarnProduct,
 } from '../../utils/productUnits';
 import { buildWarehouseTree, flattenWarehouseTree } from '../../utils/warehouseUtils';
+import { getNextInvoiceNumber } from '../../utils/sequenceUtils';
 import { ShamsiDateInput } from '../common/ShamsiDateInput';
 import {
   X,
@@ -90,6 +91,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     updateInvoice,
     completeDispatchWithInvoice,
     invoices,
+    financialYears,
     dispatchOrders,
     addContact,
     addProduct
@@ -122,15 +124,37 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     !invoiceToEdit && !prefillFromDispatch && !prefillFromReceipt && !skipTypeSelector
   );
 
+  const allowSalesWithoutDispatch = Boolean(settings.warehouseWorkflow?.allowSalesWithoutDispatch);
+  const continueInvoiceAcrossYears = Boolean(settings.numbering?.continueInvoiceNumberAcrossYears);
+  const computeNextInvoiceNo = (type: InvoiceType) =>
+    getNextInvoiceNumber(invoices, {
+      type,
+      activeFiscalYear: settings.financialYear,
+      continueAcrossYears: continueInvoiceAcrossYears,
+      financialYears,
+    });
+
   // Invoice basic details
   const [invoiceType, setInvoiceType] = useState<InvoiceType>(
     invoiceToEdit?.type || (prefillFromReceipt ? 'purchase' : initialType)
   );
   const [invoiceNumber, setInvoiceNumber] = useState<number>(() => {
     if (invoiceToEdit) return invoiceToEdit.invoiceNumber;
-    const max = invoices.length > 0 ? Math.max(...invoices.map((i) => i.invoiceNumber)) : 1000;
-    return max + 1;
+    return computeNextInvoiceNo((prefillFromReceipt ? 'purchase' : initialType) as InvoiceType);
   });
+
+  const hideFabricInSalesPicker =
+    !invoiceToEdit &&
+    invoiceType === 'sales' &&
+    !allowSalesWithoutDispatch &&
+    (!linkedDispatch || linkedDispatch.status !== 'warehouse_finalized');
+
+  const selectableProducts = useMemo(() => {
+    if (hideFabricInSalesPicker) {
+      return products.filter((p) => !isFabricProduct(p));
+    }
+    return products;
+  }, [products, hideFabricInSalesPicker]);
   const [date, setDate] = useState<string>(
     invoiceToEdit?.date || prefillFromReceipt?.date || getCurrentShamsiDate()
   );
@@ -1005,8 +1029,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       return;
     }
 
-    // Enforce strict fabric sales workflow: fabric MUST be sold via a finalized Dispatch Order (حواله خروج → رسید خروج → فاکتور فروش)
-    if (!invoiceToEdit && invoiceType === 'sales') {
+    // Enforce strict fabric sales workflow unless explicitly allowed in Settings
+    if (!invoiceToEdit && invoiceType === 'sales' && !allowSalesWithoutDispatch) {
       const fabricItems = rawValidItems.filter((it) => {
         const existingPrd =
           products.find((p) => p.id === it.productId) ||
@@ -1345,6 +1369,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   id="btn-choose-invoice-purchase"
                   onClick={() => {
                     setInvoiceType('purchase');
+                    setInvoiceNumber(computeNextInvoiceNo('purchase'));
                     setLinkedDispatch(null);
                     setSelectedContactId('');
                     setFormError(null);
@@ -1371,6 +1396,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   id="btn-choose-invoice-sales"
                   onClick={() => {
                     setInvoiceType('sales');
+                    setInvoiceNumber(computeNextInvoiceNo('sales'));
                     setLinkedReceipt(null);
                     setSelectedContactId('');
                     setFormError(null);
@@ -1399,6 +1425,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   type="button"
                   onClick={() => {
                     setInvoiceType('sales_return');
+                    setInvoiceNumber(computeNextInvoiceNo('sales_return'));
                     setLinkedReceipt(null);
                     setLinkedDispatch(null);
                     setSelectedContactId('');
@@ -1413,6 +1440,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   type="button"
                   onClick={() => {
                     setInvoiceType('purchase_return');
+                    setInvoiceNumber(computeNextInvoiceNo('purchase_return'));
                     setLinkedReceipt(null);
                     setLinkedDispatch(null);
                     setSelectedContactId('');
@@ -1602,6 +1630,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                   onChange={(e) => {
                     const nextType = e.target.value as InvoiceType;
                     setInvoiceType(nextType);
+                    if (!invoiceToEdit) {
+                      setInvoiceNumber(computeNextInvoiceNo(nextType));
+                    }
                     if (nextType !== 'sales') setLinkedDispatch(null);
                     if (nextType !== 'purchase') setLinkedReceipt(null);
                     setFormError(null);
@@ -1891,6 +1922,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </div>
             )}
 
+            {hideFabricInSalesPicker && (
+              <div className="mb-2.5 flex items-center gap-2 text-[11px] font-medium text-[#0F5C52] bg-[#ECF5F3] border border-[#C6E2DC] rounded-lg px-3 py-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  کالاهای پارچه تا زمان صدور و نهایی‌سازی حواله خروج (بیجک) در لیست فروش نمایش داده نمی‌شوند (قابل تغییر در تنظیمات شرکت).
+                </span>
+              </div>
+            )}
+
             {/* Desktop Table View */}
             <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-xs hidden md:block min-h-[180px]">
               <table className="w-full text-right text-xs">
@@ -1919,6 +1959,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     const warnSalesFabricNoDispatch =
                       !invoiceToEdit &&
                       invoiceType === 'sales' &&
+                      !allowSalesWithoutDispatch &&
                       (!linkedDispatch || linkedDispatch.status !== 'warehouse_finalized') &&
                       rowIsFabric;
 
@@ -1928,7 +1969,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                       <td className="py-2 px-2">
                         <SearchableProductSelect
                           id={`input-item-${idx}-product`}
-                          products={products}
+                          products={selectableProducts}
                           selectedProductId={row.productId}
                           value={row.productTitle}
                           currency={settings.currency}
@@ -2108,7 +2149,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
                     <label className="text-[11px] text-slate-700 font-bold block mb-1">نام و جستجوی کالا از انبار:</label>
                     <SearchableProductSelect
                       id={`input-item-mobile-${idx}-product`}
-                      products={products}
+                      products={selectableProducts}
                       selectedProductId={row.productId}
                       value={row.productTitle}
                       currency={settings.currency}

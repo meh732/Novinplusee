@@ -31,13 +31,16 @@ import {
   Database,
   Server,
   FolderOpen,
-  Network
+  Network,
+  Trash2,
+  Users
 } from 'lucide-react';
 import { BackupManagerModal } from '../backup/BackupManagerModal';
 import { YearEndClosingModal } from '../yearEnd/YearEndClosingModal';
 import { ApiProxySecuritySection } from './ApiProxySecuritySection';
 import { useAuth } from '../../context/AuthContext';
 import type { ElectronServerStatus } from '../../vite-env';
+import type { BotGroupChannel } from '../../types/accounting';
 
 export const SettingsView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -85,6 +88,15 @@ export const SettingsView: React.FC = () => {
   const [autoPrintLabelOnScale, setAutoPrintLabelOnScale] = useState(
     settings.warehouseWorkflow?.autoPrintLabelOnScale ?? true
   );
+  const [allowSalesWithoutDispatch, setAllowSalesWithoutDispatch] = useState(
+    settings.warehouseWorkflow?.allowSalesWithoutDispatch ?? false
+  );
+  const [continueInvoiceNumberAcrossYears, setContinueInvoiceNumberAcrossYears] = useState(
+    settings.numbering?.continueInvoiceNumberAcrossYears ?? false
+  );
+  const [continueChequeBackNumberAcrossYears, setContinueChequeBackNumberAcrossYears] = useState(
+    settings.numbering?.continueChequeBackNumberAcrossYears ?? false
+  );
 
   // Bot Backup & Warehouse/Customer Dispatch State
   const [botEnabled, setBotEnabled] = useState(settings.botBackup?.enabled || false);
@@ -100,8 +112,34 @@ export const SettingsView: React.FC = () => {
   const [autoSendBijakToWarehouseBot, setAutoSendBijakToWarehouseBot] = useState(
     settings.botBackup?.autoSendBijakToWarehouseBot ?? true
   );
+  const [autoSendFinalizedExitToFactoryBot, setAutoSendFinalizedExitToFactoryBot] = useState(
+    settings.botBackup?.autoSendFinalizedExitToFactoryBot ?? true
+  );
   const [autoSendInvoiceToCustomerBot, setAutoSendInvoiceToCustomerBot] = useState(
     settings.botBackup?.autoSendInvoiceToCustomerBot ?? true
+  );
+  const [warehouseGroups, setWarehouseGroups] = useState<BotGroupChannel[]>(
+    () => settings.botBackup?.warehouseGroups || []
+  );
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupPlatform, setNewGroupPlatform] = useState<'telegram' | 'bale'>('telegram');
+  const [newGroupChatId, setNewGroupChatId] = useState('');
+  const [newGroupDispatchOrder, setNewGroupDispatchOrder] = useState(true);
+  const [newGroupFinalizedExit, setNewGroupFinalizedExit] = useState(true);
+  const [telegramReportManagerChatIds, setTelegramReportManagerChatIds] = useState(
+    settings.botBackup?.telegramReportManagerChatIds || ''
+  );
+  const [baleReportManagerChatIds, setBaleReportManagerChatIds] = useState(
+    settings.botBackup?.baleReportManagerChatIds || ''
+  );
+  const [interactiveBotEnabled, setInteractiveBotEnabled] = useState(
+    settings.botBackup?.interactiveBotEnabled ?? false
+  );
+  const [allowCustomerInvoiceLookup, setAllowCustomerInvoiceLookup] = useState(
+    settings.botBackup?.allowCustomerInvoiceLookup ?? true
+  );
+  const [requireCustomerMobileVerification, setRequireCustomerMobileVerification] = useState(
+    settings.botBackup?.requireCustomerMobileVerification ?? true
   );
   const [isSendingBotTest, setIsSendingBotTest] = useState(false);
   const [botTestResults, setBotTestResults] = useState<Array<{ platform: string; targetChatId: string; success: boolean; message?: string }> | null>(null);
@@ -155,11 +193,70 @@ export const SettingsView: React.FC = () => {
     setBaleAdminChatIds(settings.botBackup?.baleAdminChatIds || '');
     setBaleWarehouseChatIds(settings.botBackup?.baleWarehouseChatIds || '');
     setAutoSendBijakToWarehouseBot(settings.botBackup?.autoSendBijakToWarehouseBot ?? true);
+    setAutoSendFinalizedExitToFactoryBot(settings.botBackup?.autoSendFinalizedExitToFactoryBot ?? true);
     setAutoSendInvoiceToCustomerBot(settings.botBackup?.autoSendInvoiceToCustomerBot ?? true);
+    setWarehouseGroups(settings.botBackup?.warehouseGroups || []);
+    setTelegramReportManagerChatIds(settings.botBackup?.telegramReportManagerChatIds || '');
+    setBaleReportManagerChatIds(settings.botBackup?.baleReportManagerChatIds || '');
+    setInteractiveBotEnabled(settings.botBackup?.interactiveBotEnabled ?? false);
+    setAllowCustomerInvoiceLookup(settings.botBackup?.allowCustomerInvoiceLookup ?? true);
+    setRequireCustomerMobileVerification(settings.botBackup?.requireCustomerMobileVerification ?? true);
     setRequireReceiptBeforePurchase(settings.warehouseWorkflow?.requireReceiptBeforePurchase ?? true);
     setExemptYarnFromReceipt(settings.warehouseWorkflow?.exemptYarnFromReceipt ?? true);
     setAutoPrintLabelOnScale(settings.warehouseWorkflow?.autoPrintLabelOnScale ?? true);
+    setAllowSalesWithoutDispatch(settings.warehouseWorkflow?.allowSalesWithoutDispatch ?? false);
+    setContinueInvoiceNumberAcrossYears(
+      settings.numbering?.continueInvoiceNumberAcrossYears ?? false
+    );
+    setContinueChequeBackNumberAcrossYears(
+      settings.numbering?.continueChequeBackNumberAcrossYears ?? false
+    );
   }, [settings]);
+
+  const buildBotBackupPayload = () => ({
+    ...(settings.botBackup || {}),
+    enabled: botEnabled,
+    intervalHours: Number(botIntervalHours) || 6,
+    telegramEnabled,
+    telegramBotToken,
+    telegramAdminChatIds,
+    telegramWarehouseChatIds,
+    baleEnabled,
+    baleBotToken,
+    baleAdminChatIds,
+    baleWarehouseChatIds,
+    warehouseGroups,
+    autoSendBijakToWarehouseBot,
+    autoSendFinalizedExitToFactoryBot,
+    autoSendInvoiceToCustomerBot,
+    telegramReportManagerChatIds,
+    baleReportManagerChatIds,
+    interactiveBotEnabled,
+    allowCustomerInvoiceLookup,
+    requireCustomerMobileVerification,
+    lastSentTimestamp: settings.botBackup?.lastSentTimestamp,
+  });
+
+  const handleAddWarehouseGroup = () => {
+    const cleanName = newGroupName.trim();
+    const cleanId = newGroupChatId.trim();
+    if (!cleanName || !cleanId) return;
+    if (!newGroupDispatchOrder && !newGroupFinalizedExit) return;
+    setWarehouseGroups((prev) => [
+      ...prev,
+      {
+        id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        platform: newGroupPlatform,
+        chatId: cleanId,
+        receiveDispatchOrder: newGroupDispatchOrder,
+        receiveFinalizedExit: newGroupFinalizedExit,
+        enabled: true,
+      },
+    ]);
+    setNewGroupName('');
+    setNewGroupChatId('');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,22 +279,13 @@ export const SettingsView: React.FC = () => {
         requireReceiptBeforePurchase,
         exemptYarnFromReceipt,
         autoPrintLabelOnScale,
+        allowSalesWithoutDispatch,
       },
-      botBackup: {
-        enabled: botEnabled,
-        intervalHours: Number(botIntervalHours) || 6,
-        telegramEnabled,
-        telegramBotToken,
-        telegramAdminChatIds,
-        telegramWarehouseChatIds,
-        baleEnabled,
-        baleBotToken,
-        baleAdminChatIds,
-        baleWarehouseChatIds,
-        autoSendBijakToWarehouseBot,
-        autoSendInvoiceToCustomerBot,
-        lastSentTimestamp: settings.botBackup?.lastSentTimestamp,
+      numbering: {
+        continueInvoiceNumberAcrossYears,
+        continueChequeBackNumberAcrossYears,
       },
+      botBackup: buildBotBackupPayload(),
     });
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2500);
@@ -209,21 +297,7 @@ export const SettingsView: React.FC = () => {
     try {
       // Save latest settings first
       updateSettings({
-        botBackup: {
-          enabled: botEnabled,
-          intervalHours: Number(botIntervalHours) || 6,
-          telegramEnabled,
-          telegramBotToken,
-          telegramAdminChatIds,
-          telegramWarehouseChatIds,
-          baleEnabled,
-          baleBotToken,
-          baleAdminChatIds,
-          baleWarehouseChatIds,
-          autoSendBijakToWarehouseBot,
-          autoSendInvoiceToCustomerBot,
-          lastSentTimestamp: settings.botBackup?.lastSentTimestamp,
-        },
+        botBackup: buildBotBackupPayload(),
       });
 
       const res = await triggerBotBackupNow();
@@ -594,6 +668,68 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
             </label>
+
+            <label className="flex items-start gap-2.5 cursor-pointer bg-white p-3 rounded-lg border border-[#E5E5DF]">
+              <input
+                type="checkbox"
+                checked={allowSalesWithoutDispatch}
+                onChange={(e) => setAllowSalesWithoutDispatch(e.target.checked)}
+                className="mt-0.5 accent-[#0F5C52]"
+              />
+              <div>
+                <div className="font-semibold text-[#171717]">
+                  امکان فروش پارچه بدون حواله خروج (بیجک)
+                </div>
+                <div className="text-[#5C5C57] text-[11px] mt-0.5">
+                  در حالت استاندارد (غیرفعال)، کالاهای پارچه در لیست صدور فاکتور فروش نمایش داده نمی‌شوند و فروش آن‌ها تنها از مسیر حواله خروج (بیجک) انجام می‌شود. با فعال کردن این گزینه، نمایش و فروش مستقیم پارچه در فاکتور فروش مجاز خواهد شد.
+                </div>
+              </div>
+            </label>
+          </div>
+
+          {/* Standard Fiscal-Year Document Numbering Settings */}
+          <div className="p-4 bg-[#FBFBF9] rounded-xl border border-[#E5E5DF] space-y-3">
+            <div className="font-bold text-[#171717] text-xs flex items-center gap-2">
+              <FileCheck2 className="w-4 h-4 shrink-0 text-[#0F5C52]" />
+              <span>شماره‌گذاری استاندارد اسناد و سال مالی</span>
+            </div>
+            <p className="text-[11px] text-[#5C5C57] leading-relaxed">
+              طبق استاندارد حسابداری، شماره‌گذاری کلیه اسناد شامل <strong>حواله خروج (بیجک)</strong>، <strong>فاکتور فروش و خرید</strong>، <strong>رسید انبار</strong>، <strong>حواله بین‌انبار</strong>، <strong>سند حسابداری</strong>، <strong>رسید دریافت و پرداخت</strong>، <strong>هزینه‌ها</strong> و <strong>پشت‌نمره چک‌ها</strong> از عدد <strong>۱</strong> آغاز می‌شود و در ابتدای هر سال مالی جدید به‌صورت خودکار صفر شده و از <strong>۱</strong> شروع می‌شود.
+            </p>
+
+            <label className="flex items-start gap-2.5 cursor-pointer bg-white p-3 rounded-lg border border-[#E5E5DF]">
+              <input
+                type="checkbox"
+                checked={continueInvoiceNumberAcrossYears}
+                onChange={(e) => setContinueInvoiceNumberAcrossYears(e.target.checked)}
+                className="mt-0.5 accent-[#0F5C52]"
+              />
+              <div>
+                <div className="font-semibold text-[#171717]">
+                  ادامه شماره‌گذاری فاکتورها (فروش و خرید) از سال مالی قبل
+                </div>
+                <div className="text-[#5C5C57] text-[11px] mt-0.5">
+                  در صورت فعال‌سازی، شماره فاکتورهای سال جدید به‌جای شروع مجدد از ۱، از آخرین شماره سال مالی قبل ادامه می‌یابد.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-2.5 cursor-pointer bg-white p-3 rounded-lg border border-[#E5E5DF]">
+              <input
+                type="checkbox"
+                checked={continueChequeBackNumberAcrossYears}
+                onChange={(e) => setContinueChequeBackNumberAcrossYears(e.target.checked)}
+                className="mt-0.5 accent-[#0F5C52]"
+              />
+              <div>
+                <div className="font-semibold text-[#171717]">
+                  ادامه شماره‌گذاری پشت‌نمره چک‌ها از سال مالی قبل
+                </div>
+                <div className="text-[#5C5C57] text-[11px] mt-0.5">
+                  در صورت فعال‌سازی، پشت‌نمره چک‌های ثبت‌شده در سال مالی جدید از آخرین شماره سال قبل ادامه می‌یابد.
+                </div>
+              </div>
+            </label>
           </div>
 
           {/* Telegram & Bale Bot Configuration */}
@@ -681,7 +817,7 @@ export const SettingsView: React.FC = () => {
               )}
 
               {/* Workflow Automation Toggles */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="flex items-start gap-2.5 p-3 bg-white rounded-xl border border-[#E5E5DF] cursor-pointer">
                   <input
                     type="checkbox"
@@ -690,9 +826,24 @@ export const SettingsView: React.FC = () => {
                     className="mt-0.5 accent-[#0F5C52]"
                   />
                   <div>
-                    <div className="font-semibold text-[#171717] text-xs">ارسال خودکار بیجک بدون فی به گروه انبار</div>
+                    <div className="font-semibold text-[#171717] text-xs">ارسال خودکار دستور خروج (عکس بدون فی)</div>
                     <div className="text-[11px] text-[#5C5C57] mt-0.5">
-                      پس از صدور حواله خروج توسط کارفرما، رسید بدون فی برای گروه انبار ارسال شود.
+                      بلافاصله پس از ثبت حواله خروج، تصویر و کپشن کامل بدون فی به گروه‌های مجاز ارسال شود.
+                    </div>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 bg-white rounded-xl border border-[#E5E5DF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoSendFinalizedExitToFactoryBot}
+                    onChange={(e) => setAutoSendFinalizedExitToFactoryBot(e.target.checked)}
+                    className="mt-0.5 accent-[#0F5C52]"
+                  />
+                  <div>
+                    <div className="font-semibold text-[#171717] text-xs">ارسال خودکار خروج نهایی با بارکد (بدون فی)</div>
+                    <div className="text-[11px] text-[#5C5C57] mt-0.5">
+                      پس از نهایی‌سازی وزن با بارکد، عکس و کپشن کامل وزن‌ها بدون فی به گروه خروج از کارخانه ارسال شود.
                     </div>
                   </div>
                 </label>
@@ -705,9 +856,9 @@ export const SettingsView: React.FC = () => {
                     className="mt-0.5 accent-[#0F5C52]"
                   />
                   <div>
-                    <div className="font-semibold text-[#171717] text-xs">ارسال خودکار فاکتور نهایی در ربات برای مشتری</div>
+                    <div className="font-semibold text-[#171717] text-xs">ارسال خودکار PDF فاکتور به مشتری</div>
                     <div className="text-[11px] text-[#5C5C57] mt-0.5">
-                      پس از اسکن طاقه‌ها و تایید وزن، فایل فاکتور نهایی برای شناسه تلگرام/بله مشتری ارسال شود.
+                      پس از تایید وزن و صدور فاکتور، فایل PDF رسمی فاکتور برای شناسه تلگرام/بله مشتری ارسال شود.
                     </div>
                   </div>
                 </label>
@@ -851,7 +1002,7 @@ export const SettingsView: React.FC = () => {
                     </div>
 
                     <div>
-                      <label className="ledger-label">شناسه گروه انبار بله (جهت بیجک بدون فی)</label>
+                      <label className="ledger-label">شناسه گروه انبار بله (پیش‌فرض/قدیمی)</label>
                       <input
                         type="text"
                         dir="ltr"
@@ -863,6 +1014,244 @@ export const SettingsView: React.FC = () => {
                       />
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Multi-Group Warehouse & Factory Exit Channels */}
+              <div className="p-4 bg-white rounded-xl border border-[#E5E5DF] space-y-3">
+                <div className="flex items-center justify-between border-b border-[#EFEFEA] pb-2">
+                  <div>
+                    <div className="font-bold text-[#171717] text-xs flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-[#0F5C52]" />
+                      <span>گروه‌های انبار و خروج از کارخانه ({warehouseGroups.length} گروه)</span>
+                    </div>
+                    <div className="text-[11px] text-[#5C5C57] mt-0.5">
+                      می‌توانید چندین گروه تعریف کنید و مشخص کنید هر گروه «دستور خروج اولیه (عکس بدون فی)» یا «وزن خروجی نهایی با بارکد (عکس بدون فی)» را دریافت کند.
+                    </div>
+                  </div>
+                </div>
+
+                {/* Add Group Row */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end bg-[#FBFBF9] border border-[#EFEFEA] rounded-xl p-3">
+                  <div className="md:col-span-3">
+                    <label className="ledger-label">نام گروه</label>
+                    <input
+                      type="text"
+                      value={newGroupName}
+                      onChange={(e) => setNewGroupName(e.target.value)}
+                      placeholder="مثلاً: گروه خروج از کارخانه"
+                      className="ledger-input text-xs"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="ledger-label">پیام‌رسان</label>
+                    <select
+                      value={newGroupPlatform}
+                      onChange={(e) => setNewGroupPlatform(e.target.value as 'telegram' | 'bale')}
+                      className="ledger-input text-xs"
+                    >
+                      <option value="telegram">تلگرام</option>
+                      <option value="bale">بله</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="ledger-label">شناسه عددی گروه</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={newGroupChatId}
+                      onChange={(e) => setNewGroupChatId(e.target.value)}
+                      placeholder="-1001234567890"
+                      className="ledger-input font-mono text-left text-xs"
+                    />
+                  </div>
+                  <div className="md:col-span-3 flex flex-col gap-1.5 text-[11px] text-[#171717]">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newGroupDispatchOrder}
+                        onChange={(e) => setNewGroupDispatchOrder(e.target.checked)}
+                        className="accent-[#0F5C52]"
+                      />
+                      <span>دستور خروج (بدون فی)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newGroupFinalizedExit}
+                        onChange={(e) => setNewGroupFinalizedExit(e.target.checked)}
+                        className="accent-[#0F5C52]"
+                      />
+                      <span>خروج نهایی با بارکد (بدون فی)</span>
+                    </label>
+                  </div>
+                  <div className="md:col-span-1">
+                    <button
+                      type="button"
+                      onClick={handleAddWarehouseGroup}
+                      className="w-full py-2 bg-[#0F5C52] hover:bg-[#0B463E] text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {warehouseGroups.length === 0 ? (
+                  <div className="text-[11px] text-[#8A8A82] p-2.5 bg-[#FBFBF9] border border-dashed border-[#E5E5DF] rounded-lg">
+                    هنوز گروهی ثبت نشده است. در صورت خالی بودن، از شناسه‌های قدیمی گروه انبار بالا استفاده می‌شود.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {warehouseGroups.map((grp) => (
+                      <div
+                        key={grp.id}
+                        className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 p-2.5 bg-[#FBFBF9] border border-[#E5E5DF] rounded-lg text-xs"
+                      >
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <input
+                            type="checkbox"
+                            checked={grp.enabled}
+                            onChange={(e) =>
+                              setWarehouseGroups((prev) =>
+                                prev.map((g) => (g.id === grp.id ? { ...g, enabled: e.target.checked } : g))
+                              )
+                            }
+                            className="accent-[#0F5C52]"
+                          />
+                          <span className="font-bold text-[#171717]">{grp.name}</span>
+                          <span className="px-2 py-0.5 bg-white border border-[#E5E5DF] rounded text-[10px] font-semibold text-[#5C5C57]">
+                            {grp.platform === 'telegram' ? 'تلگرام' : 'بله'}
+                          </span>
+                          <span dir="ltr" className="font-mono text-[11px] text-[#5C5C57]">
+                            {grp.chatId}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 flex-wrap text-[11px]">
+                          <label className="flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={grp.receiveDispatchOrder}
+                              onChange={(e) =>
+                                setWarehouseGroups((prev) =>
+                                  prev.map((g) =>
+                                    g.id === grp.id ? { ...g, receiveDispatchOrder: e.target.checked } : g
+                                  )
+                                )
+                              }
+                              className="accent-[#0F5C52]"
+                            />
+                            <span>دستور خروج</span>
+                          </label>
+                          <label className="flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={grp.receiveFinalizedExit}
+                              onChange={(e) =>
+                                setWarehouseGroups((prev) =>
+                                  prev.map((g) =>
+                                    g.id === grp.id ? { ...g, receiveFinalizedExit: e.target.checked } : g
+                                  )
+                                )
+                              }
+                              className="accent-[#0F5C52]"
+                            />
+                            <span>خروج نهایی بارکد</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setWarehouseGroups((prev) => prev.filter((g) => g.id !== grp.id))}
+                            title="حذف گروه"
+                            className="p-1 text-[#8A8A82] hover:text-[#B91C1C] transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Authorized Report Managers & Role-Based Interactive Bot Menu */}
+              <div className="p-4 bg-white rounded-xl border border-[#E5E5DF] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#EFEFEA] pb-2.5">
+                  <div>
+                    <div className="font-bold text-[#171717] text-xs flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#0F5C52]" />
+                      <span>ربات تعاملی هوشمند با منوی مبتنی بر سطح دسترسی (RBAC)</span>
+                    </div>
+                    <div className="text-[11px] text-[#5C5C57] mt-0.5">
+                      منوی ربات برای هر کاربر به‌صورت خودکار مطابق دسترسی او نمایش داده می‌شود: ادمین (کامل)، کاربر سامانه (بر اساس بخش‌ها و مجوزها در مدیریت کاربران)، مشتری (فقط فاکتورها و مانده حساب خودش).
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer shrink-0 bg-[#ECF5F3] border border-[#C6E2DC] px-3 py-1.5 rounded-lg">
+                    <input
+                      type="checkbox"
+                      checked={interactiveBotEnabled}
+                      onChange={(e) => setInteractiveBotEnabled(e.target.checked)}
+                      className="accent-[#0F5C52]"
+                    />
+                    <span className="text-xs font-bold text-[#0F5C52]">فعال‌سازی پاسخ‌گویی ربات</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="ledger-label">شناسه مدیران مجاز دریافت PDF بدهکاران/بستانکاران (تلگرام)</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={telegramReportManagerChatIds}
+                      onChange={(e) => setTelegramReportManagerChatIds(e.target.value)}
+                      placeholder="با کاما جدا کنید: 123456789, 987654321"
+                      className="ledger-input font-mono text-left text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="ledger-label">شناسه مدیران مجاز دریافت PDF بدهکاران/بستانکاران (بله)</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={baleReportManagerChatIds}
+                      onChange={(e) => setBaleReportManagerChatIds(e.target.value)}
+                      placeholder="با کاما جدا کنید: 123456789, 987654321"
+                      className="ledger-input font-mono text-left text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex items-start gap-2.5 p-2.5 bg-[#FBFBF9] border border-[#E5E5DF] rounded-lg cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowCustomerInvoiceLookup}
+                      onChange={(e) => setAllowCustomerInvoiceLookup(e.target.checked)}
+                      className="mt-0.5 accent-[#0F5C52]"
+                    />
+                    <div>
+                      <div className="font-semibold text-[#171717] text-xs">اجازه دریافت فاکتور با کد تفصیلی برای مشتریان</div>
+                      <div className="text-[11px] text-[#5C5C57]">مشتری با ارسال دستور /factor کد_تفصیلی ۴_رقم_موبایل فاکتور خود را دریافت کند.</div>
+                    </div>
+                  </label>
+                  <label className="flex items-start gap-2.5 p-2.5 bg-[#FBFBF9] border border-[#E5E5DF] rounded-lg cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={requireCustomerMobileVerification}
+                      onChange={(e) => setRequireCustomerMobileVerification(e.target.checked)}
+                      className="mt-0.5 accent-[#0F5C52]"
+                    />
+                    <div>
+                      <div className="font-semibold text-[#171717] text-xs">الزام تایید ۴ رقم آخر موبایل (امنیتی)</div>
+                      <div className="text-[11px] text-[#5C5C57]">پیشنهاد می‌شود برای جلوگیری از دسترسی غیرمجاز به فاکتور مشتریان همیشه فعال بماند.</div>
+                    </div>
+                  </label>
+                </div>
+
+                <div className="p-2.5 bg-[#F4F9F8] border border-[#C6E2DC] rounded-lg text-[11px] text-[#0B463E] space-y-1">
+                  <div className="font-bold">راهنمای منوها و دستورات ربات:</div>
+                  <div>• <strong>ادمین و کاربران سامانه:</strong> شناسه تلگرام/بله هر کاربر را در بخش «کاربران و عملکرد» ثبت کنید تا دقیقاً منوی مطابق مجوزهای همان کاربر نمایش داده شود.</div>
+                  <div>• <strong>مشتریان متصل‌شده:</strong> دکمه‌های اختصاصی «فاکتورهای من»، «مانده حساب من» و «آخرین فاکتور (PDF)» را می‌بینند و به هیچ گزارش دیگری دسترسی ندارند.</div>
+                  <div>• <strong>دستورات سریع:</strong> <span dir="ltr" className="font-mono">/start</span> • <span dir="ltr" className="font-mono">/debtors</span> • <span dir="ltr" className="font-mono">/creditors</span> • <span dir="ltr" className="font-mono">/report</span> • <span dir="ltr" className="font-mono">/factor 1001 4567</span></div>
                 </div>
               </div>
             </div>

@@ -42,6 +42,16 @@ export const defaultCompanySettings: CompanySettings = {
     baleBotToken: '',
     baleAdminChatIds: '',
   },
+  warehouseWorkflow: {
+    requireReceiptBeforePurchase: true,
+    exemptYarnFromReceipt: true,
+    autoPrintLabelOnScale: true,
+    allowSalesWithoutDispatch: false,
+  },
+  numbering: {
+    continueInvoiceNumberAcrossYears: false,
+    continueChequeBackNumberAcrossYears: false,
+  },
 };
 
 export const defaultFinancialYears: FinancialYearInfo[] = [
